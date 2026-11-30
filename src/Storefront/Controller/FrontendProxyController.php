@@ -270,8 +270,8 @@ class FrontendProxyController extends StorefrontController
             );
 
             return new JsonResponse(['id' => $order->getId()]);
-        } catch (
-            MissingExpressCheckoutCustomerDataException|IncompleteExpressCheckoutCustomerDataException $exception
+        } catch (MissingExpressCheckoutCustomerDataException
+            | IncompleteExpressCheckoutCustomerDataException $exception
         ) {
             // Missing data: the page was rendered for a logged-in customer whose session is lost since, so the
             // payment sheet did not ask for the shopper data. The reloaded page is rendered for a guest, whose sheet
