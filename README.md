@@ -10,11 +10,20 @@ We strongly encourage you to join us in contributing to this repository so every
 Read our [**contribution guidelines**](https://github.com/Adyen/.github/blob/main/CONTRIBUTING.md) to find out how.
 
 ## Requirements
-This plugin supports Shopware >= 6.3.1.1
+Version 5 of this plugin supports Shopware 6.7.
 
 Please note that versions >= 3.0.0 of this plugin only support Shopware versions >= 6.4. If you are on a lower Shopware version please use version 2.
 
 For Shopware 5 support please see our Shopware 5 repository.
+
+### Installation from the plugin ZIP
+When the plugin is installed or updated from the ZIP file, Shopware runs `composer require adyen/adyen-shopware6` in the shop root
+([Adding Composer Dependencies](https://developer.shopware.com/docs/guides/plugins/plugins/plugin-fundamentals/using-composer-dependencies.html)).
+The Adyen PHP libraries are installed into the shop's `vendor/` directory and loaded by the shop's own autoloader. This requires:
+ - the path repository for `custom/plugins/*` in the shop's `composer.json` (the default in Shopware 6.7 projects);
+ - write access for the web server user to the shop's `composer.json`, `composer.lock` and `vendor/`.
+
+When the plugin is uninstalled, Shopware runs `composer remove adyen/adyen-shopware6`.
 
 ## Documentation
 Please find the relevant documentation for
@@ -108,6 +117,8 @@ Run the build script from the repository root:
 A release build creates `AdyenPaymentShopware6.zip` from committed files only, so uncommitted changes and IDE folders are never included.
 A dev build creates `AdyenPaymentShopware6-dev.zip` with uncommitted changes and new files under `src/`, for local testing only.
 Both builds install `vendor/` from the committed `composer.lock` and fail if the shipped Adyen packages differ from it.
+The bundled `vendor/` is a fallback only: the plugin loads the Adyen libraries from it when they are missing from the shop's `vendor/` directory,
+for example when Shopware does not run Composer. The bundled Composer autoloader is never loaded.
 
 ## License
 MIT license. For more information, see the [LICENSE file](LICENSE).
