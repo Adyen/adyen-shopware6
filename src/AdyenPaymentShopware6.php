@@ -62,6 +62,16 @@ class AdyenPaymentShopware6 extends Plugin
     public const KLARNA_ACCOUNT = 'Adyen\Shopware\Handlers\KlarnaAccountPaymentMethodHandler';
 
     /**
+     * Installs the Adyen libraries into the project vendor directory on install and update.
+     *
+     * @return bool
+     */
+    public function executeComposerCommands(): bool
+    {
+        return true;
+    }
+
+    /**
      * @param InstallContext $installContext
      *
      * @return void
@@ -995,17 +1005,27 @@ class AdyenPaymentShopware6 extends Plugin
     }
 }
 
-$pluginPath = realpath(__DIR__ . '/..');
-$bundledAutoloader = __DIR__ . '/../vendor/autoload.php';
+// Not the bundled Composer autoloader: its installed.php makes Shopware skip "composer require".
+$bundledAdyenVendorDir = __DIR__ . '/../vendor/adyen';
 
-$isManualInstallation = $pluginPath !== false
-    && str_contains(
-        $pluginPath,
-        DIRECTORY_SEPARATOR . 'custom'
-        . DIRECTORY_SEPARATOR . 'plugins'
-        . DIRECTORY_SEPARATOR
-    );
+if (!class_exists(\Adyen\Client::class) && is_dir($bundledAdyenVendorDir)) {
+    spl_autoload_register(static function (string $class) use ($bundledAdyenVendorDir): void {
+        $prefixes = [
+            'Adyen\\Webhook\\' => $bundledAdyenVendorDir . '/php-webhook-module/src/',
+            'Adyen\\' => $bundledAdyenVendorDir . '/php-api-library/src/Adyen/',
+        ];
 
-if ($isManualInstallation  && file_exists($bundledAutoloader)) {
-    require_once $bundledAutoloader;
+        foreach ($prefixes as $prefix => $baseDir) {
+            if (!str_starts_with($class, $prefix)) {
+                continue;
+            }
+
+            $file = $baseDir . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+            if (is_file($file)) {
+                require $file;
+            }
+
+            return;
+        }
+    });
 }
