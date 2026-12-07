@@ -29,6 +29,7 @@ use Adyen\Shopware\Exception\ResolveCountryException;
 use Adyen\Shopware\Exception\ResolveShippingMethodException;
 use Adyen\Shopware\Service\ExpressCheckoutService;
 use Adyen\Shopware\Util\CheckoutStateDataValidator;
+use Adyen\Shopware\Util\LogDataFilter;
 use Adyen\Shopware\Exception\PaymentFailedException;
 use Adyen\Shopware\Handlers\PaymentResponseHandler;
 use Adyen\Shopware\Service\ConfigurationService;
@@ -224,7 +225,7 @@ class PaymentController
             $message = 'Details missing in $stateData';
             $this->logger->error(
                 $message,
-                ['stateData' => $stateData]
+                ['orderId' => $orderId, 'stateDataKeys' => LogDataFilter::keysOf($stateData)]
             );
             return new JsonResponse($message, 400);
         }
@@ -250,7 +251,7 @@ class PaymentController
         } catch (ResolveCountryException|ResolveShippingMethodException $e) {
             $this->logger->error(
                 $e->getMessage(),
-                ['orderId' => $orderId, 'paymentDetails' => $stateData]
+                ['orderId' => $orderId, 'stateDataKeys' => LogDataFilter::keysOf($stateData)]
             );
 
             return new JsonResponse($e->getMessage(), 400);
@@ -258,7 +259,7 @@ class PaymentController
             $message = 'Error occurred finalizing payment';
             $this->logger->error(
                 $message,
-                ['orderId' => $orderId, 'paymentDetails' => $stateData]
+                ['orderId' => $orderId, 'stateDataKeys' => LogDataFilter::keysOf($stateData)]
             );
             return new JsonResponse($message, 500);
         }
