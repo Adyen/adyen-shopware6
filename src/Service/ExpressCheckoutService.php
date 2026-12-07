@@ -169,9 +169,7 @@ class ExpressCheckoutService
         // Once the row persisted with the token has expired, Shopware drops its payload and builds a context with
         // the sales channel defaults under a fresh token. Nothing may be persisted or ordered with that context.
         if ($context->getToken() !== $token) {
-            throw new RuntimeException(
-                sprintf('The sales channel context persisted with token %s has expired.', $token)
-            );
+            throw new RuntimeException('The sales channel context persisted with the cart token has expired.');
         }
 
         return $context;

@@ -122,6 +122,21 @@ class ExpressCheckoutServiceTest extends AdyenTestCase
         $this->expressCheckoutService->getSalesChannelContext('cart-token', 'sales-channel-1');
     }
 
+    public function testExpiredContextErrorDoesNotContainTheToken(): void
+    {
+        // The message reaches the plugin log through the express checkout controllers.
+        $expiredContext = $this->getSimpleMock(SalesChannelContext::class);
+        $expiredContext->method('getToken')->willReturn('fresh-token');
+        $this->salesChannelContextService->method('get')->willReturn($expiredContext);
+
+        try {
+            $this->expressCheckoutService->getSalesChannelContext('cart-token', 'sales-channel-1');
+            $this->fail('The expired context was not rejected.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringNotContainsString('cart-token', $exception->getMessage());
+        }
+    }
+
     public function testCustomerIsPersistedWithTheShippingMethod(): void
     {
         $context = $this->createSalesChannelContext();

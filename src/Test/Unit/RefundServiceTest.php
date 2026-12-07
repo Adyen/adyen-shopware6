@@ -38,6 +38,8 @@ use Adyen\Shopware\Service\RefundService;
 use Adyen\Shopware\Service\Repository\AdyenRefundRepository;
 use Adyen\Shopware\Service\Repository\OrderTransactionRepository;
 use Adyen\Shopware\Test\Common\AdyenTestCase;
+use Adyen\Shopware\Test\Common\PersonalDataTestTrait;
+use Adyen\Shopware\Test\Common\RecordingLogger;
 use Adyen\Shopware\Util\Currency;
 use Adyen\Shopware\Util\Idempotency;
 use Monolog\Logger;
@@ -49,6 +51,8 @@ use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 
 class RefundServiceTest extends AdyenTestCase
 {
+    use PersonalDataTestTrait;
+
 
     protected function setUp(): void
     {
@@ -228,6 +232,38 @@ class RefundServiceTest extends AdyenTestCase
         $refundService = $this->createMockedRefundService([AdyenPaymentService::class => $adyenPaymentService]);
 
         $this->assertFalse($refundService->updateTotalRefundedAmount($this->createNotification('REFUND_PSP', '10000')));
+    }
+
+    public function testUpdateTotalRefundedAmountWithoutAdyenPaymentLogsNoPersonalData()
+    {
+        $logger = new RecordingLogger();
+        $adyenPaymentService = $this->getSimpleMock(AdyenPaymentService::class);
+        $adyenPaymentService->method('getAdyenPayment')->willReturn(null);
+
+        $refundService = $this->createMockedRefundService([
+            Logger::class => $logger,
+            AdyenPaymentService::class => $adyenPaymentService,
+        ]);
+        $refundService->updateTotalRefundedAmount($this->createNotificationWithPersonalData('REFUND'));
+
+        $this->assertNoPersonalDataLogged($logger);
+        $this->assertStringContainsString('"pspReference":"PSP123"', $logger->dump());
+    }
+
+    public function testFailedUpdateOfTotalRefundedAmountLogsNoPersonalData()
+    {
+        $logger = new RecordingLogger();
+        $adyenPaymentService = $this->getSimpleMock(AdyenPaymentService::class);
+        $adyenPaymentService->method('getAdyenPayment')->willThrowException(new \RuntimeException('Database error'));
+
+        $refundService = $this->createMockedRefundService([
+            Logger::class => $logger,
+            AdyenPaymentService::class => $adyenPaymentService,
+        ]);
+        $refundService->updateTotalRefundedAmount($this->createNotificationWithPersonalData('REFUND'));
+
+        $this->assertNoPersonalDataLogged($logger);
+        $this->assertStringContainsString('"pspReference":"PSP123"', $logger->dump());
     }
 
     public function testHandleSuccessfulRefundNotificationCountsNewRefund()
