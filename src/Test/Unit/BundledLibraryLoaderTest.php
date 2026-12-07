@@ -110,6 +110,7 @@ class BundledLibraryLoaderTest extends TestCase
 
     public function testLongerPrefixWinsRegardlessOfConfigurationOrder(): void
     {
+        $this->writeClass('api/src', 'Client');
         $this->writeClass('webhook/src', 'Notification', 'Webhook');
 
         $this->registeredLoader = (new BundledLibraryLoader([

@@ -1012,5 +1012,5 @@ class AdyenPaymentShopware6 extends Plugin
     }
 }
 
-// Not the bundled Composer autoloader: it would register a second Composer autoloader and installed.php dataset.
+// Loading vendor/autoload.php would register a second Composer ClassLoader and a second installed.php dataset.
 \Adyen\Shopware\Util\BundledLibraryLoader::forAdyenLibraries(__DIR__ . '/../vendor/adyen')->register();
