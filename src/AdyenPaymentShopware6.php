@@ -995,17 +995,5 @@ class AdyenPaymentShopware6 extends Plugin
     }
 }
 
-$pluginPath = realpath(__DIR__ . '/..');
-$bundledAutoloader = __DIR__ . '/../vendor/autoload.php';
-
-$isManualInstallation = $pluginPath !== false
-    && str_contains(
-        $pluginPath,
-        DIRECTORY_SEPARATOR . 'custom'
-        . DIRECTORY_SEPARATOR . 'plugins'
-        . DIRECTORY_SEPARATOR
-    );
-
-if ($isManualInstallation  && file_exists($bundledAutoloader)) {
-    require_once $bundledAutoloader;
-}
+// Not the bundled Composer autoloader: it would register a second Composer autoloader and installed.php dataset.
+\Adyen\Shopware\Util\BundledLibraryLoader::forAdyenLibraries(__DIR__ . '/../vendor/adyen')->register();
