@@ -51,7 +51,7 @@ trait PersonalDataTestTrait
             'secret-deep-link-code',
             'Please ring twice',
             'shopper-reference-42',
-            'sw-payment-token-jwt',
+            'sw-payment-jwt',
         ];
     }
 
