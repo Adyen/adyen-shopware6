@@ -25,7 +25,7 @@ namespace Adyen\Shopware\Service;
 
 use Adyen\AdyenException;
 use Adyen\Model\Checkout\PaymentDetailsRequest;
-use Adyen\Model\Checkout\PaymentResponse;
+use Adyen\Model\Checkout\PaymentDetailsResponse;
 use Adyen\Service\Checkout\PaymentsApi;
 use Adyen\Shopware\Exception\PaymentDetailsCallFailedException;
 use Adyen\Shopware\Exception\PaymentFailedException;
@@ -52,20 +52,28 @@ class PaymentDetailsService
     private $paymentResponseHandler;
 
     /**
+     * @var PaymentResponseService
+     */
+    private $paymentResponseService;
+
+    /**
      * PaymentDetailsService constructor.
      *
      * @param LoggerInterface $logger
      * @param ClientService $clientService
      * @param PaymentResponseHandler $paymentResponseHandler
+     * @param PaymentResponseService $paymentResponseService
      */
     public function __construct(
         LoggerInterface $logger,
         ClientService $clientService,
-        PaymentResponseHandler $paymentResponseHandler
+        PaymentResponseHandler $paymentResponseHandler,
+        PaymentResponseService $paymentResponseService
     ) {
         $this->logger = $logger;
         $this->clientService = $clientService;
         $this->paymentResponseHandler = $paymentResponseHandler;
+        $this->paymentResponseService = $paymentResponseService;
     }
 
     /**
@@ -86,11 +94,53 @@ class PaymentDetailsService
             );
 
             $paymentDetailsResponse = $paymentsApi->paymentsDetails($requestData);
+            $this->assertResponseBelongsToTransaction($paymentDetailsResponse, $orderTransaction);
 
             return $this->paymentResponseHandler->handlePaymentResponse($paymentDetailsResponse, $orderTransaction);
         } catch (AdyenException $exception) {
             $this->logger->error($exception->getMessage());
             throw new PaymentDetailsCallFailedException($exception->getMessage());
         }
+    }
+
+    /**
+     * The details payload comes from the shopper, so it can carry the result of another payment.
+     * A response of another order or payment must not change the state of this transaction.
+     *
+     * @param PaymentDetailsResponse $response
+     * @param OrderTransactionEntity $orderTransaction
+     *
+     * @return void
+     *
+     * @throws PaymentFailedException
+     */
+    private function assertResponseBelongsToTransaction(
+        PaymentDetailsResponse $response,
+        OrderTransactionEntity $orderTransaction
+    ): void {
+        $orderNumber = $orderTransaction->getOrder()->getOrderNumber();
+        $merchantReference = $response->getMerchantReference();
+        $pspReference = $response->getPspReference();
+        $storedPaymentResponse = $this->paymentResponseService->getWithOrderTransaction($orderTransaction);
+        $storedPspReference = $storedPaymentResponse ? $storedPaymentResponse->getPspreference() : null;
+
+        $isAnotherOrder = !empty($merchantReference) && $merchantReference !== $orderNumber;
+        $isAnotherPayment = !empty($storedPspReference) && !empty($pspReference)
+            && $pspReference !== $storedPspReference;
+
+        if (!$isAnotherOrder && !$isAnotherPayment) {
+            return;
+        }
+
+        $message = 'The /payments/details response does not belong to the order transaction.';
+        $this->logger->error($message, [
+            'orderTransactionId' => $orderTransaction->getId(),
+            'orderNumber' => $orderNumber,
+            'merchantReference' => $merchantReference,
+            'storedPspReference' => $storedPspReference,
+            'pspReference' => $pspReference,
+        ]);
+
+        throw new PaymentFailedException($message);
     }
 }
