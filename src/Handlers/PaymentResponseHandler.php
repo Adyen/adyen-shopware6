@@ -33,6 +33,7 @@ use Adyen\Shopware\Exception\PaymentFailedException;
 use Adyen\Shopware\Service\CaptureConfigurationResolver;
 use Adyen\Shopware\Service\ConfigurationService;
 use Adyen\Shopware\Service\Repository\OrderTransactionRepository as AdyenOrderTransactionRepository;
+use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
 use Adyen\Shopware\Service\PaymentResponseService;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
@@ -207,18 +208,16 @@ class PaymentResponseHandler
                 // Do nothing here
                 break;
             case self::ERROR:
-                // Log error
                 $this->logger->error(
-                    'There was an error with the payment method. ' .
-                    ' Result code "Error" in response: ' . print_r($response, true)
+                    'There was an error with the payment method. Result code "Error" in response.',
+                    LogDataFilter::filterPayload($response->toArray())
                 );
 
                 break;
             default:
-                // Log unsupported resultCode
                 $this->logger->error(
-                    "There was an error with the payment method. id:  " .
-                    ' Unsupported result code in response: ' . print_r($response, true)
+                    'There was an error with the payment method. Unsupported result code in response.',
+                    LogDataFilter::filterPayload($response->toArray())
                 );
         }
 
