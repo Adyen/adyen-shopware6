@@ -30,6 +30,7 @@ use Adyen\Webhook\Exception\MerchantAccountCodeException;
 use Adyen\Webhook\Receiver\NotificationReceiver;
 use Adyen\Shopware\Exception\AuthenticationException;
 use Adyen\Shopware\Exception\ValidationException;
+use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
@@ -193,9 +194,7 @@ class NotificationReceiverService
             return false;
         }
 
-        // log the notification
-        $this->logger->info('The content of the notification item is: ' .
-            print_r($notificationItem, true));
+        $this->logger->info('Notification item received.', LogDataFilter::filterPayload($notificationItem));
 
         if (empty($notificationItem['merchantReference'])) {
             // missing merchantReference, so do nothing but return accepted to Adyen

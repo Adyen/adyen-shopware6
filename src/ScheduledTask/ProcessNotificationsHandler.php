@@ -41,6 +41,7 @@ use Adyen\Shopware\Service\PaypalPaymentService;
 use Adyen\Shopware\Service\Repository\OrderRepository;
 use Adyen\Shopware\Service\Repository\OrderTransactionRepository;
 use Adyen\Shopware\Util\Currency;
+use Adyen\Shopware\Util\LogDataFilter;
 use Adyen\Webhook\Exception\InvalidDataException;
 use Adyen\Webhook\Notification;
 use Adyen\Webhook\PaymentStates;
@@ -476,7 +477,7 @@ class ProcessNotificationsHandler extends ScheduledTaskHandler
                 $isAutoCapture
             );
         } catch (InvalidDataException $exception) {
-            $logContext['notification'] = $notification->getVars();
+            $logContext = LogDataFilter::fromNotification($notification);
             $errorMessage = 'Skipped: Unable to process notification. Invalid notification data';
             $this->logger->error($errorMessage, $logContext);
             $this->logNotificationFailure($notification, $errorMessage);
