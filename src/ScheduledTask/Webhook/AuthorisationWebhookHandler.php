@@ -33,6 +33,7 @@ use Adyen\Shopware\Service\AdyenPaymentService;
 use Adyen\Shopware\Service\ConfigurationService;
 use Adyen\Shopware\Service\PluginPaymentMethodsService;
 use Adyen\Shopware\Util\Currency;
+use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
@@ -166,7 +167,7 @@ class AuthorisationWebhookHandler implements WebhookHandlerInterface
                 if ($captureConfiguration->isCaptureOnShipment()) {
                     $this->logger->info(
                         'Attempting capture on shipment.',
-                        ['notification' => $notification->getVars()]
+                        LogDataFilter::fromNotification($notification)
                     );
                     $this->captureService->doCapture(
                         $notification->getMerchantReference(),

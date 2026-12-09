@@ -34,10 +34,11 @@ use Adyen\Shopware\Service\ConfigurationService;
 use Adyen\Shopware\Service\PluginPaymentMethodsService;
 use Adyen\Shopware\Test\Common\AdyenTestCase;
 use Adyen\Shopware\Test\Common\CaptureWebhookTestTrait;
+use Adyen\Shopware\Test\Common\PersonalDataTestTrait;
+use Adyen\Shopware\Test\Common\RecordingLogger;
 use Adyen\Webhook\EventCodes;
 use Adyen\Webhook\PaymentStates;
 use PHPUnit\Framework\MockObject\MockObject;
-use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStates;
 use Shopware\Core\Framework\Context;
@@ -45,12 +46,14 @@ use Shopware\Core\Framework\Context;
 class AuthorisationWebhookHandlerTest extends AdyenTestCase
 {
     use CaptureWebhookTestTrait;
+    use PersonalDataTestTrait;
 
     private MockObject $captureService;
     private MockObject $adyenPaymentService;
     private MockObject $stateHandler;
     private MockObject $pluginPaymentMethodsService;
     private AuthorisationWebhookHandler $handler;
+    private RecordingLogger $logger;
 
     protected function setUp(): void
     {
@@ -60,6 +63,7 @@ class AuthorisationWebhookHandlerTest extends AdyenTestCase
         $this->adyenPaymentService = $this->getSimpleMock(AdyenPaymentService::class);
         $this->stateHandler = $this->getSimpleMock(OrderTransactionStateHandler::class);
         $this->pluginPaymentMethodsService = $this->getSimpleMock(PluginPaymentMethodsService::class);
+        $this->logger = new RecordingLogger();
 
         $this->handler = new AuthorisationWebhookHandler(
             $this->captureService,
@@ -67,7 +71,7 @@ class AuthorisationWebhookHandlerTest extends AdyenTestCase
             $this->stateHandler,
             $this->pluginPaymentMethodsService,
             $this->getSimpleMock(ConfigurationService::class),
-            $this->createMock(LoggerInterface::class)
+            $this->logger
         );
     }
 
@@ -149,6 +153,24 @@ class AuthorisationWebhookHandlerTest extends AdyenTestCase
             PaymentStates::STATE_IN_PROGRESS,
             Context::createDefaultContext()
         );
+    }
+
+    public function testCaptureOnShipmentLogsNoPersonalData(): void
+    {
+        $transaction = $this->createOrderTransaction(OrderTransactionStates::STATE_IN_PROGRESS);
+        $this->addCustomerWithPersonalData($transaction->getOrder());
+        $this->givenCaptureConfiguration(new CaptureConfiguration(CaptureMode::ON_SHIPMENT, null, 'state-shipped', 60));
+
+        $this->handler->handleWebhook(
+            $transaction,
+            $this->createNotificationWithPersonalData(),
+            PaymentStates::STATE_AUTHORIZED,
+            PaymentStates::STATE_IN_PROGRESS,
+            Context::createDefaultContext()
+        );
+
+        $this->assertNoPersonalDataLogged($this->logger);
+        $this->assertStringContainsString('"pspReference":"PSP123"', $this->logger->dump());
     }
 
     private function givenCaptureConfiguration(CaptureConfiguration $configuration): void
