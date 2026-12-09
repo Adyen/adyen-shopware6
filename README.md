@@ -10,11 +10,20 @@ We strongly encourage you to join us in contributing to this repository so every
 Read our [**contribution guidelines**](https://github.com/Adyen/.github/blob/main/CONTRIBUTING.md) to find out how.
 
 ## Requirements
-This plugin supports Shopware >= 6.3.1.1
+Version 4 of this plugin supports Shopware 6.6.
 
 Please note that versions >= 3.0.0 of this plugin only support Shopware versions >= 6.4. If you are on a lower Shopware version please use version 2.
 
 For Shopware 5 support please see our Shopware 5 repository.
+
+### Installation from the plugin ZIP
+The plugin ZIP ships the Adyen PHP libraries in the plugin's `vendor/` directory. The plugin loads them with its own class loader,
+which does not register a second Composer autoloader, and only when the Adyen libraries are missing from the shop's `vendor/` directory.
+Shopware does not run `composer require` or `composer remove` for this plugin on install, update or uninstall.
+
+### Installation through Composer
+When the plugin is installed with `composer require adyen/adyen-shopware6`, the Adyen PHP libraries are installed into the shop's `vendor/`
+directory and loaded by the shop's own autoloader. The plugin's bundled libraries are not used.
 
 ## Documentation
 Please find the relevant documentation for
@@ -108,7 +117,10 @@ Run the build script from the repository root:
 ```
 A release build creates `AdyenPaymentShopware6.zip` from committed files only, so uncommitted changes and IDE folders are never included.
 A dev build creates `AdyenPaymentShopware6-dev.zip` with uncommitted changes and new files under `src/`, for local testing only.
-Both builds install `vendor/` from the committed `composer.lock` and fail if the shipped Adyen packages differ from it.
+Both builds install `vendor/` from `composer.lock` when the repository contains one, and fail if the shipped Adyen packages differ from it.
+Without a `composer.lock`, the versions are resolved at build time and printed by the script.
+The plugin loads the Adyen libraries from the bundled `vendor/` only when they are missing from the shop's `vendor/` directory.
+The bundled Composer autoloader is never loaded.
 
 ## License
 MIT license. For more information, see the [LICENSE file](LICENSE). 

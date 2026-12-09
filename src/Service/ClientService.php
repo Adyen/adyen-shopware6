@@ -30,6 +30,7 @@ use Adyen\Environment;
 use Adyen\Model\Checkout\ApplicationInfo;
 use Adyen\Model\Checkout\CommonField;
 use Adyen\Model\Checkout\ExternalPlatform;
+use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
@@ -199,15 +200,14 @@ class ClientService
      */
     public function logRequest(array $request, string $apiVersion, string $endpoint, string $salesChannelId): void
     {
-        $environment = $this->configurationService->getEnvironment($salesChannelId);
         $context = ['apiVersion' => $apiVersion];
 
-        if ($environment === Environment::TEST) {
-            $context['body'] = $request;
-        } else {
+        if ($this->configurationService->getEnvironment($salesChannelId) !== Environment::TEST) {
             $context['livePrefix'] = $this->configurationService->getLiveEndpointUrlPrefix($salesChannelId);
-            $context['body'] = $this->filterReferences($request);
         }
+
+        // The full body is not logged in TEST either: test shops are often run with copies of real customer data.
+        $context['body'] = LogDataFilter::filterPayload($request);
 
         $this->apiLogger->info('Request to Adyen API ' . $endpoint, $context);
     }
@@ -220,28 +220,6 @@ class ClientService
      */
     public function logResponse(array $response, string $salesChannelId): void
     {
-        $environment = $this->configurationService->getEnvironment($salesChannelId);
-        $context = [];
-
-        if ($environment === Environment::TEST) {
-            $context['body'] = $response;
-        } else {
-            $context['body'] = $this->filterReferences($response);
-        }
-
-        $this->apiLogger->info('Response from Adyen API', $context);
-    }
-
-    /**
-     * @param array $data
-     *
-     * @return array
-     */
-    private function filterReferences(array $data): array
-    {
-        return array_filter($data, function ($value, $key) {
-            // Keep only reference keys, e.g. reference, pspReference, merchantReference etc.
-            return false !== strpos(strtolower($key), 'reference');
-        }, ARRAY_FILTER_USE_BOTH);
+        $this->apiLogger->info('Response from Adyen API', ['body' => LogDataFilter::filterPayload($response)]);
     }
 }

@@ -29,8 +29,9 @@ use Adyen\Shopware\Entity\PaymentCapture\PaymentCaptureEntity;
 use Adyen\Shopware\ScheduledTask\Webhook\CaptureWebhookHandler;
 use Adyen\Shopware\Service\CaptureService;
 use Adyen\Shopware\Test\Common\AdyenTestCase;
+use Adyen\Shopware\Test\Common\PersonalDataTestTrait;
+use Adyen\Shopware\Test\Common\RecordingLogger;
 use Adyen\Webhook\PaymentStates;
-use Monolog\Logger;
 use PHPUnit\Framework\MockObject\MockObject;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
@@ -39,19 +40,23 @@ use Shopware\Core\Framework\Context;
 
 class CaptureWebhookHandlerTest extends AdyenTestCase
 {
+    use PersonalDataTestTrait;
+
     private CaptureService&MockObject $captureService;
     private OrderTransactionStateHandler&MockObject $stateHandler;
     private CaptureWebhookHandler $handler;
+    private RecordingLogger $logger;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->captureService = $this->getSimpleMock(CaptureService::class);
         $this->stateHandler = $this->getSimpleMock(OrderTransactionStateHandler::class);
+        $this->logger = new RecordingLogger();
         $this->handler = new CaptureWebhookHandler(
             $this->captureService,
             $this->stateHandler,
-            $this->getSimpleMock(Logger::class)
+            $this->logger
         );
     }
 
@@ -88,6 +93,30 @@ class CaptureWebhookHandlerTest extends AdyenTestCase
         $this->expectCaptureStoredWithStatus(PaymentCaptureEntity::STATUS_FAILED);
 
         $this->handleWebhook(false, PaymentStates::STATE_PAID, PaymentStates::STATE_PAID);
+    }
+
+    public function testSuccessfulNotificationLogsNoPersonalData(): void
+    {
+        $this->captureService->method('checkRequiredAmountFullyCapturedInNotification')->willReturn(false);
+
+        $order = new OrderEntity();
+        $order->setId('order-1');
+        $order->setOrderNumber('10001');
+        $orderTransaction = new OrderTransactionEntity();
+        $orderTransaction->setId('transaction-1');
+        $orderTransaction->setOrder($this->addCustomerWithPersonalData($order));
+
+        $this->handler->handleWebhook(
+            $orderTransaction,
+            $this->createNotificationWithPersonalData('CAPTURE'),
+            PaymentStates::STATE_PAID,
+            PaymentStates::STATE_PENDING,
+            Context::createDefaultContext()
+        );
+
+        $this->assertNoPersonalDataLogged($this->logger);
+        $this->assertStringContainsString('"orderNumber":"10001"', $this->logger->dump());
+        $this->assertStringContainsString('"pspReference":"PSP123"', $this->logger->dump());
     }
 
     private function expectCaptureStoredWithStatus(string $status): void
