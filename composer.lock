@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "19aec10905d886648758831971d68c72",
+    "content-hash": "9baac9e5db92e811ec6beef230e5777b",
     "packages": [
         {
             "name": "adyen/php-api-library",
