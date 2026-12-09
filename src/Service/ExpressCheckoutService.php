@@ -54,6 +54,7 @@ use Shopware\Core\Checkout\Shipping\ShippingMethodEntity;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\Uuid\Uuid;
+use Shopware\Core\System\SalesChannel\Context\AbstractSalesChannelContextFactory;
 use Shopware\Core\System\SalesChannel\Context\SalesChannelContextPersister;
 use Shopware\Core\System\SalesChannel\Context\SalesChannelContextService;
 use Shopware\Core\System\SalesChannel\Context\SalesChannelContextServiceInterface;
@@ -104,6 +105,9 @@ class ExpressCheckoutService
     /** @var AbstractCartPersister */
     private AbstractCartPersister $cartPersister;
 
+    /** @var AbstractSalesChannelContextFactory */
+    private AbstractSalesChannelContextFactory $salesChannelContextFactory;
+
     /**
      * @param CartService $cartService
      * @param ExpressCheckoutRepository $expressCheckoutRepository
@@ -115,6 +119,7 @@ class ExpressCheckoutService
      * @param OrderConverter $orderConverter
      * @param SalesChannelContextServiceInterface $salesChannelContextService
      * @param AbstractCartPersister $cartPersister
+     * @param AbstractSalesChannelContextFactory $salesChannelContextFactory
      */
     public function __construct(
         CartService $cartService,
@@ -126,7 +131,8 @@ class ExpressCheckoutService
         EntityRepository $orderRepository,
         OrderConverter $orderConverter,
         SalesChannelContextServiceInterface $salesChannelContextService,
-        AbstractCartPersister $cartPersister
+        AbstractCartPersister $cartPersister,
+        AbstractSalesChannelContextFactory $salesChannelContextFactory
     ) {
         $this->cartService = $cartService;
         $this->expressCheckoutRepository = $expressCheckoutRepository;
@@ -138,6 +144,7 @@ class ExpressCheckoutService
         $this->orderConverter = $orderConverter;
         $this->salesChannelContextService = $salesChannelContextService;
         $this->cartPersister = $cartPersister;
+        $this->salesChannelContextFactory = $salesChannelContextFactory;
     }
 
     /**
@@ -911,15 +918,7 @@ class ExpressCheckoutService
             $fallbackShippingMethodId ?? $salesChannelContext->getShippingMethod()->getId()
         );
 
-        // Recreate context with selected shipping method
-        $updatedSalesChannelContext = $this->createContext(
-            $salesChannelContext,
-            $token,
-            $shippingLocation,
-            $paymentMethod,
-            $customer,
-            $shippingMethod
-        );
+        $updatedSalesChannelContext = $this->withShippingMethod($updatedSalesChannelContext, $shippingMethod);
 
         // Recalculate the cart
         $cart = $this->cartService->recalculate($cart, $updatedSalesChannelContext);
@@ -977,16 +976,26 @@ class ExpressCheckoutService
     }
 
     /**
-     * Creates a SalesChannelContext
+     * Creates a SalesChannelContext for the given delivery location, customer, payment and shipping method.
+     *
+     * Shopware resolves the tax rules, the tax state and the cash rounding of a context for its customer and delivery
+     * location when the context is built, and the cart is calculated with them. The context is therefore built by
+     * Shopware for the new location instead of carrying those of the given context, which are resolved for another
+     * location (for a guest without an address: the default country of the sales channel).
      *
      * @param SalesChannelContext $salesChannelContext The current sales channel context.
      * @param string $token The token to be associated with the new context.
-     * @param ShippingLocation $shippingLocation The shipping location to be used.
+     * @param ShippingLocation $shippingLocation The delivery location. With a customer, the customer address it was
+     *                                           created from is used as the active shipping address, and the
+     *                                           active billing address of the customer is kept. Without an address,
+     *                                           the context is built for its country and state.
      * @param PaymentMethodEntity $paymentMethod The payment method entity to set in the context.
-     * @param CustomerEntity|null $customer The customer entity (optional).
+     * @param CustomerEntity|null $customer The customer entity (optional). It must be persisted.
      * @param ShippingMethodEntity|null $shippingMethod The optional shipping method entity to set in the context.
      *
      * @return SalesChannelContext The created SalesChannelContext.
+     *
+     * @throws RuntimeException When Shopware does not load the given customer into the context
      */
     public function createContext(
         SalesChannelContext $salesChannelContext,
@@ -996,23 +1005,77 @@ class ExpressCheckoutService
         ?CustomerEntity $customer = null,
         ?ShippingMethodEntity $shippingMethod = null
     ): SalesChannelContext {
-        return new SalesChannelContext(
-            $salesChannelContext->getContext(),
+        $options = [
+            SalesChannelContextService::CURRENCY_ID => $salesChannelContext->getCurrency()->getId(),
+            SalesChannelContextService::LANGUAGE_ID => $salesChannelContext->getContext()->getLanguageId(),
+            SalesChannelContextService::DOMAIN_ID => $salesChannelContext->getDomainId(),
+            SalesChannelContextService::PAYMENT_METHOD_ID => $paymentMethod->getId(),
+            SalesChannelContextService::SHIPPING_METHOD_ID =>
+                ($shippingMethod ?? $salesChannelContext->getShippingMethod())->getId(),
+        ];
+        $address = $shippingLocation->getAddress();
+
+        if ($customer !== null && $address !== null) {
+            $options[SalesChannelContextService::CUSTOMER_ID] = $customer->getId();
+            $options[SalesChannelContextService::BILLING_ADDRESS_ID] = $customer->getActiveBillingAddress()?->getId();
+            $options[SalesChannelContextService::SHIPPING_ADDRESS_ID] = $address->getId();
+        } else {
+            // Shopware takes the location of a context with a customer from the customer's address. A location
+            // without an address (the country a guest selected in the payment sheet, which is not stored as an
+            // address of the guest) is therefore given as the country, and the customer is set afterwards.
+            $options[SalesChannelContextService::COUNTRY_ID] = $shippingLocation->getCountry()->getId();
+            $options[SalesChannelContextService::COUNTRY_STATE_ID] = $shippingLocation->getState()?->getId();
+        }
+
+        $context = $this->salesChannelContextFactory->create(
             $token,
-            null,
-            $salesChannelContext->getSalesChannel(),
-            $salesChannelContext->getCurrency(),
-            $salesChannelContext->getCurrentCustomerGroup(),
-            $salesChannelContext->getTaxRules(),
-            $paymentMethod,
-            $shippingMethod ?? $salesChannelContext->getShippingMethod(),
-            $shippingLocation,
-            $customer,
-            $salesChannelContext->getItemRounding(),
-            $salesChannelContext->getTotalRounding(),
-            $salesChannelContext->getLanguageInfo(),
-            $salesChannelContext->getAreaRuleIds()
+            $salesChannelContext->getSalesChannelId(),
+            array_filter($options, static fn ($value) => $value !== null)
         );
+
+        if ($customer === null) {
+            return $context;
+        }
+
+        if ($address === null) {
+            $context->assign(['customer' => $customer]);
+        }
+
+        // Shopware does not load a customer that is inactive or bound to another sales channel
+        if ($context->getCustomer()?->getId() !== $customer->getId()) {
+            throw new RuntimeException(
+                sprintf('The sales channel context could not be created for customer %s.', $customer->getId())
+            );
+        }
+
+        return $context;
+    }
+
+    /**
+     * Returns a copy of a context built by createContext() with another shipping method. The tax rules, the tax state
+     * and the cash rounding do not depend on the shipping method, so the copy keeps those of the given context
+     * instead of building a context for every shipping method that is offered.
+     *
+     * @param SalesChannelContext $salesChannelContext
+     * @param ShippingMethodEntity $shippingMethod
+     *
+     * @return SalesChannelContext
+     *
+     * @throws RuntimeException When the shipping method cannot be set on the copy
+     */
+    private function withShippingMethod(
+        SalesChannelContext $salesChannelContext,
+        ShippingMethodEntity $shippingMethod
+    ): SalesChannelContext {
+        $context = clone $salesChannelContext;
+        $context->assign(['shippingMethod' => $shippingMethod]);
+
+        // Struct::assign() skips a property it cannot set without an error
+        if ($context->getShippingMethod()->getId() !== $shippingMethod->getId()) {
+            throw new RuntimeException('The shipping method could not be set on the sales channel context.');
+        }
+
+        return $context;
     }
 
     /**
@@ -1053,27 +1116,16 @@ class ExpressCheckoutService
             $salesChannelContext
         );
 
-        $shippingLocation = ShippingLocation::createFromAddress($guestCustomerAddress);
         $customer->setActiveBillingAddress($guestCustomerAddress);
         $customer->setActiveShippingAddress($guestCustomerAddress);
 
-
-        return new SalesChannelContext(
-            $salesChannelContext->getContext(),
+        return $this->createContext(
+            $salesChannelContext,
             $token,
-            null,
-            $salesChannelContext->getSalesChannel(),
-            $salesChannelContext->getCurrency(),
-            $salesChannelContext->getCurrentCustomerGroup(),
-            $salesChannelContext->getTaxRules(),
+            ShippingLocation::createFromAddress($guestCustomerAddress),
             $salesChannelContext->getPaymentMethod(),
-            $salesChannelContext->getShippingMethod(),
-            $shippingLocation,
             $customer,
-            $salesChannelContext->getItemRounding(),
-            $salesChannelContext->getTotalRounding(),
-            $salesChannelContext->getLanguageInfo(),
-            $salesChannelContext->getAreaRuleIds()
+            $salesChannelContext->getShippingMethod()
         );
     }
 
@@ -1105,14 +1157,7 @@ class ExpressCheckoutService
             $selectedShippingMethod,
             $cart
         ) {
-            $salesChannelWithCurrentShippingMethod = $this->createContext(
-                $salesChannelContext,
-                $salesChannelContext->getToken(),
-                $salesChannelContext->getShippingLocation(),
-                $salesChannelContext->getPaymentMethod(),
-                $salesChannelContext->getCustomer(),
-                $method
-            );
+            $salesChannelWithCurrentShippingMethod = $this->withShippingMethod($salesChannelContext, $method);
 
             $cart = $this->cartService->recalculate($cart, $salesChannelWithCurrentShippingMethod);
             /** @var Delivery $delivery */
@@ -1129,15 +1174,6 @@ class ExpressCheckoutService
                 'selected' => $selectedShippingMethod->getId() === $method->getId(),
             ];
         }, $shippingMethods->getElements());
-
-        $this->createContext(
-            $salesChannelContext,
-            $salesChannelContext->getToken(),
-            $salesChannelContext->getShippingLocation(),
-            $salesChannelContext->getPaymentMethod(),
-            $salesChannelContext->getCustomer(),
-            $selectedShippingMethod
-        );
 
         return $availableShippingMethods;
     }
