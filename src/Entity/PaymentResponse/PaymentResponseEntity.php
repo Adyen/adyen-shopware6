@@ -58,9 +58,9 @@ class PaymentResponseEntity extends Entity
     protected $createdAt;
 
     /**
-     * @var string
+     * @var string|null
      */
-    protected string $pspreference;
+    protected ?string $pspreference = null;
 
     /**
      * @return string
