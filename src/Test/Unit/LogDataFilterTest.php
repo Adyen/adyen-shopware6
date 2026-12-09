@@ -77,7 +77,7 @@ class LogDataFilterTest extends AdyenTestCase
             'refusalReason' => 'CVC Declined',
             'refusalReasonCode' => '24',
             'fraudResult' => ['accountScore' => 10],
-            'action' => ['type' => 'redirect', 'url' => 'https://example.com/?token=sw-payment-token-jwt'],
+            'action' => ['type' => 'redirect', 'url' => 'https://example.com/?ref=sw-payment-jwt'],
         ]);
 
         $this->assertSame([
@@ -182,7 +182,7 @@ class LogDataFilterTest extends AdyenTestCase
                 'encryptedCardNumber' => 'eyJhbGciOiJSU0EtT0FFUC0yNTYi',
             ],
             'reference' => '10001',
-            'returnUrl' => 'https://shop.example.com/payment/finalize?_sw_payment_token=sw-payment-token-jwt',
+            'returnUrl' => 'https://shop.example.com/payment/finalize?ref=sw-payment-jwt',
             'riskData' => ['clientData' => 'device-fingerprint'],
             'shopperEmail' => 'shopper@example.com',
             'shopperIP' => '203.0.113.7',
