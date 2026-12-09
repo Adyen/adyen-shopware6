@@ -90,7 +90,10 @@
                  alias="Shopware\Core\Checkout\Cart\CartPersister"
                  public="false" />
 
-        <service id="Adyen\Shopware\Service\ExpressCheckoutService" autowire="true"/>
+        <service id="Adyen\Shopware\Service\ExpressCheckoutService" autowire="true">
+            <argument key="$salesChannelContextFactory" type="service"
+                      id="Shopware\Core\System\SalesChannel\Context\SalesChannelContextFactory"/>
+        </service>
 
         <service id="Adyen\Shopware\Service\TermsAndConditionsService" autowire="true">
         </service>
