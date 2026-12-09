@@ -29,6 +29,7 @@ use Adyen\Shopware\Exception\CaptureException;
 use Adyen\Shopware\Service\AdyenPaymentService;
 use Adyen\Shopware\Service\CaptureService;
 use Adyen\Shopware\Service\ConfigurationService;
+use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
@@ -131,7 +132,7 @@ class OrderClosedWebhookHandler implements WebhookHandlerInterface
 
                     $this->logger->info(
                         'Attempting capture on shipment.',
-                        ['notification' => $notificationEntity->getVars()]
+                        LogDataFilter::fromNotification($notificationEntity)
                     );
 
                     $this->captureService->doCapture(

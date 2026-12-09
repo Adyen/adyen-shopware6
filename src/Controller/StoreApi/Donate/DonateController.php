@@ -31,6 +31,7 @@ use Adyen\Shopware\Service\ConfigurationService;
 use Adyen\Shopware\Service\DonationService;
 use Adyen\Shopware\Service\Repository\OrderTransactionRepository;
 use Adyen\Shopware\Util\Currency;
+use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
@@ -141,7 +142,10 @@ class DonateController
             explode(',', $donationAmounts)
         );
         if ($currency !== $orderCurrency || !in_array($value, $donationAmountsMinorUnits)) {
-            $this->logger->error("Invalid amount or currency from request", (array)$payload);
+            $this->logger->error(
+                'Invalid amount or currency from request',
+                ['orderId' => $orderId, 'currency' => $currency, 'value' => $value]
+            );
             return new JsonResponse('An unknown error occurred');
         }
         /** @var AbstractPaymentMethodHandler $paymentMethodIdentifier */

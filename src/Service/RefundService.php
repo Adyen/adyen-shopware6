@@ -35,6 +35,7 @@ use Adyen\Shopware\Service\Repository\AdyenRefundRepository;
 use Adyen\Shopware\Service\Repository\OrderTransactionRepository;
 use Adyen\Shopware\Util\Currency;
 use Adyen\Shopware\Util\Idempotency;
+use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
@@ -433,10 +434,7 @@ class RefundService
             if ($adyenPayment === null) {
                 $this->logger->warning(
                     'Adyen payment entity not found for the given notification.',
-                    [
-                        'originalReference' => $notification->getOriginalReference(),
-                        'notificationVars' => $notification->getVars()
-                    ]
+                    LogDataFilter::fromNotification($notification)
                 );
 
                 return false;
@@ -449,7 +447,7 @@ class RefundService
         } catch (\Exception $e) {
             $this->logger->error(
                 'Adyen payment entity could not be updated for the given notification!',
-                ['notification' => $notification->getVars()]
+                LogDataFilter::fromNotification($notification) + ['errorMessage' => $e->getMessage()]
             );
         }
 

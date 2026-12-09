@@ -27,6 +27,7 @@ namespace Adyen\Shopware\ScheduledTask\Webhook;
 use Adyen\Shopware\Entity\Notification\NotificationEntity;
 use Adyen\Shopware\Entity\PaymentCapture\PaymentCaptureEntity;
 use Adyen\Shopware\Service\CaptureService;
+use Adyen\Shopware\Util\LogDataFilter;
 use Adyen\Webhook\PaymentStates;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
@@ -122,7 +123,7 @@ class CaptureWebhookHandler implements WebhookHandlerInterface
     ) {
         $this->logger->info(
             'Handling CAPTURE notification',
-            ['order' => $orderTransaction->getOrder()->getVars(), 'notification' => $notification->getVars()]
+            LogDataFilter::fromOrder($orderTransaction->getOrder()) + LogDataFilter::fromNotification($notification)
         );
 
         $isRequiredAmountCapturedInNotification =
@@ -136,7 +137,7 @@ class CaptureWebhookHandler implements WebhookHandlerInterface
         } else {
             $this->logger->info(
                 'Required amount was not fully captured. Payment state will not change.',
-                ['order' => $orderTransaction->getOrder()->getVars(), 'notification' => $notification->getVars()]
+                LogDataFilter::fromOrder($orderTransaction->getOrder()) + LogDataFilter::fromNotification($notification)
             );
         }
 
