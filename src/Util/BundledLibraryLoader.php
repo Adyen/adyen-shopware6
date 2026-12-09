@@ -62,7 +62,7 @@ final class BundledLibraryLoader
 
                 $file = $directory . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
                 if (is_file($file)) {
-                    require $file;
+                    require_once $file;
                 }
 
                 return;
