@@ -47,6 +47,13 @@
     "config": {
         "allow-plugins": {
             "symfony/*": true
+        },
+        "policy": {
+            "advisories": {
+                "ignore-id": {
+                    "PKSA-2q83-1815-s24b": "tcpdf is required only by shopware/core, which is removed from the plugin ZIP; Shopware 6.6 allows only tcpdf 6.x, and the fix is in 7.0."
+                }
+            }
         }
     }
 }
