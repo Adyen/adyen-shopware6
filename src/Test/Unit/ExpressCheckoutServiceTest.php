@@ -471,7 +471,10 @@ class ExpressCheckoutServiceTest extends AdyenTestCase
         }
 
         $total = $positionPrice + array_sum($deliveryCosts);
-        $cart = new Cart('cart-token');
+        // The cart name is a constructor argument up to Shopware 6.4
+        $cart = (new \ReflectionMethod(Cart::class, '__construct'))->getNumberOfParameters() > 1 ?
+            new Cart('adyen', 'cart-token') :
+            new Cart('cart-token');
         $cart->setDeliveries($deliveries);
         $cart->setPrice(new CartPrice(
             $total,
