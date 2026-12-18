@@ -29,6 +29,13 @@ import adyenConfiguration from '../configuration/adyen';
 
 /* global adyenCheckoutOptions, adyenCheckoutConfiguration, AdyenCheckout */
 /* eslint-disable no-unused-vars */
+
+// Waiting time in ms before each retry of a /payments/details request that got no response
+const PAYMENT_DETAILS_RETRY_DELAYS = [1000, 3000, 5000];
+
+// Identifies an action, e.g. tells the 3DS2 fingerprint and the challenge of one payment apart
+const actionKey = (action) => [action.type, action.subtype, action.token, action.url, action.paymentData].join('|');
+
 export default class ConfirmOrderPlugin extends Plugin {
 
     init() {
@@ -114,18 +121,140 @@ export default class ConfirmOrderPlugin extends Plugin {
     }
 
     handleOnAdditionalDetails(state) {
+        this.paymentDetailsStateData = JSON.stringify(state.data);
+        this.paymentDetailsRetries = 0;
+        this.postPaymentDetails();
+    }
+
+    /**
+     * Sends the additional details (e.g. the 3DS2 result) of the current action to the shop.
+     * The request is the only way the result reaches /payments/details, so a request that never
+     * got a response (status 0, e.g. when the browser resumes after the shopper approved
+     * the payment in a banking app) is retried instead of discarding the result.
+     */
+    postPaymentDetails() {
         this._client.post(
             `${adyenCheckoutOptions.paymentDetailsUrl}`,
-            JSON.stringify({orderId: this.orderId, stateData: JSON.stringify(state.data)}),
-            function (paymentResponse) {
-                if (this._client._request.status !== 200) {
-                    location.href = this.errorUrl.toString();
+            JSON.stringify({orderId: this.orderId, stateData: this.paymentDetailsStateData}),
+            function (paymentResponse, request) {
+                if (request.status === 200) {
+                    this.responseHandler(paymentResponse);
                     return;
                 }
 
-                this.responseHandler(paymentResponse);
+                if (request.status === 0 && this.paymentDetailsRetries < PAYMENT_DETAILS_RETRY_DELAYS.length) {
+                    this.whenPageIsActive(this.recoverPaymentDetails.bind(this));
+                    return;
+                }
+
+                if (this.paymentDetailsRetries > 0) {
+                    // An earlier request whose response was lost may have authorised the payment meanwhile
+                    this.whenPageIsActive(this.failPaymentDetails.bind(this));
+                    return;
+                }
+
+                location.href = this.errorUrl.toString();
             }.bind(this)
         );
+    }
+
+    /**
+     * Last check before the error page, after the details were sent more than once:
+     * a final payment status (e.g. Authorised) wins over the error of a repeated request.
+     */
+    failPaymentDetails() {
+        this._client.post(
+            `${adyenCheckoutOptions.paymentStatusUrl}`,
+            JSON.stringify({orderId: this.orderId}),
+            function (statusResponse, request) {
+                let paymentStatus = null;
+                if (request.status === 200) {
+                    try {
+                        paymentStatus = JSON.parse(statusResponse);
+                    } catch (e) {
+                        paymentStatus = null;
+                    }
+                }
+
+                if (paymentStatus && paymentStatus.isFinal) {
+                    this.responseHandler(statusResponse);
+                    return;
+                }
+
+                location.href = this.errorUrl.toString();
+            }.bind(this)
+        );
+    }
+
+    /**
+     * The failed request may still have reached the shop, with only the response lost.
+     * The payment status tells whether the details were processed before they are sent again.
+     */
+    recoverPaymentDetails() {
+        const delay = PAYMENT_DETAILS_RETRY_DELAYS[this.paymentDetailsRetries];
+        this.paymentDetailsRetries++;
+
+        setTimeout(function () {
+            this._client.post(
+                `${adyenCheckoutOptions.paymentStatusUrl}`,
+                JSON.stringify({orderId: this.orderId}),
+                function (statusResponse, request) {
+                    if (request.status !== 200) {
+                        // The status is unknown, so sending the details again is the only way forward
+                        this.postPaymentDetails();
+                        return;
+                    }
+
+                    let paymentStatus;
+                    try {
+                        paymentStatus = JSON.parse(statusResponse);
+                    } catch (e) {
+                        this.postPaymentDetails();
+                        return;
+                    }
+
+                    // A different action means the details were processed. When the shown action is not
+                    // known (e.g. PayPal mounts it through its own response handler), it cannot be compared,
+                    // so only a final status counts as processed.
+                    const isNewAction = !!this.currentAction && !this.isCurrentAction(paymentStatus.action);
+                    if (paymentStatus.isFinal || isNewAction) {
+                        // The details were processed: continue with their result
+                        this.responseHandler(statusResponse);
+                        return;
+                    }
+
+                    this.postPaymentDetails();
+                }.bind(this)
+            );
+        }.bind(this), delay);
+    }
+
+    /**
+     * Runs the callback once the page is visible and the browser is online.
+     * Requests sent while the page is hidden or offline fail again.
+     */
+    whenPageIsActive(callback) {
+        if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+            callback();
+            return;
+        }
+
+        const onChange = function () {
+            if (document.visibilityState !== 'visible' || navigator.onLine === false) {
+                return;
+            }
+
+            document.removeEventListener('visibilitychange', onChange);
+            window.removeEventListener('online', onChange);
+            callback();
+        };
+
+        document.addEventListener('visibilitychange', onChange);
+        window.addEventListener('online', onChange);
+    }
+
+    isCurrentAction(action) {
+        return !!action && !!this.currentAction && actionKey(action) === actionKey(this.currentAction);
     }
 
     onConfirmOrderSubmit(event) {
@@ -453,6 +582,7 @@ export default class ConfirmOrderPlugin extends Plugin {
                     actionModalConfiguration.challengeWindowSize = '05';
                 }
 
+                this.currentAction = paymentResponse.action;
                 this.adyenCheckout
                     .createFromAction(paymentResponse.action, actionModalConfiguration)
                     .mount('[data-adyen-payment-action-container]');
