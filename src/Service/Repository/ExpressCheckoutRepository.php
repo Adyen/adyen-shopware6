@@ -474,6 +474,7 @@ class ExpressCheckoutRepository
             ->addAssociation('lineItems')
             ->addAssociation('lineItems.downloads')
             ->addAssociation('transactions')
+            ->addAssociation('orderCustomer')
             ->addAssociation('deliveries.shippingMethod')
             ->addAssociation('deliveries.positions.orderLineItem')
             ->addAssociation('deliveries.shippingOrderAddress.country')

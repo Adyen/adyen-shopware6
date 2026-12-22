@@ -50,6 +50,8 @@ use Shopware\Core\Checkout\Cart\Tax\Struct\CalculatedTaxCollection;
 use Shopware\Core\Checkout\Cart\Tax\Struct\TaxRuleCollection;
 use Shopware\Core\Checkout\Customer\Aggregate\CustomerAddress\CustomerAddressEntity;
 use Shopware\Core\Checkout\Customer\CustomerEntity;
+use Shopware\Core\Checkout\Order\Aggregate\OrderCustomer\OrderCustomerEntity;
+use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\Checkout\Payment\PaymentMethodEntity;
 use Shopware\Core\Checkout\Shipping\ShippingMethodCollection;
 use Shopware\Core\Checkout\Shipping\ShippingMethodEntity;
@@ -66,6 +68,7 @@ use Shopware\Core\System\SalesChannel\Context\SalesChannelContextService;
 use Shopware\Core\System\SalesChannel\Context\SalesChannelContextServiceInterface;
 use Shopware\Core\System\SalesChannel\SalesChannelContext;
 use Shopware\Core\System\SalesChannel\SalesChannelEntity;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 class ExpressCheckoutServiceTest extends AdyenTestCase
 {
@@ -158,6 +161,53 @@ class ExpressCheckoutServiceTest extends AdyenTestCase
         } catch (RuntimeException $exception) {
             $this->assertStringNotContainsString('cart-token', $exception->getMessage());
         }
+    }
+
+    /**
+     * @dataProvider unauthorizedOrderProvider
+     */
+    public function testUpdateShopOrderRejectsUnauthorizedOrders(
+        ?string $currentCustomerId,
+        ?string $orderCustomerId,
+        string $orderSalesChannelId,
+        bool $orderExists
+    ): void {
+        $customer = null;
+        if ($currentCustomerId !== null) {
+            $customer = new CustomerEntity();
+            $customer->setId($currentCustomerId);
+        }
+        $context = $this->createSalesChannelContext($customer);
+
+        $order = null;
+        if ($orderExists) {
+            $order = new OrderEntity();
+            $order->setId('order-1');
+            $order->setSalesChannelId($orderSalesChannelId);
+            if ($orderCustomerId !== null) {
+                $orderCustomer = new OrderCustomerEntity();
+                $orderCustomer->setCustomerId($orderCustomerId);
+                $order->setOrderCustomer($orderCustomer);
+            }
+        }
+
+        $this->expressCheckoutRepository->expects($this->once())
+            ->method('getOrderById')->with('order-1', $context->getContext())->willReturn($order);
+        $this->expressCheckoutRepository->expects($this->never())->method('updateOrderAddressAndCustomer');
+        $this->expectException(AccessDeniedHttpException::class);
+
+        $this->expressCheckoutService->updateShopOrder('order-1', $context, ['firstName' => 'Changed']);
+    }
+
+    public static function unauthorizedOrderProvider(): array
+    {
+        return [
+            'unknown order' => ['customer-1', null, 'sales-channel-1', false],
+            'missing session customer' => [null, 'customer-1', 'sales-channel-1', true],
+            'missing order customer' => ['customer-1', null, 'sales-channel-1', true],
+            'other customer' => ['customer-1', 'customer-2', 'sales-channel-1', true],
+            'other sales channel' => ['customer-1', 'customer-1', 'sales-channel-2', true],
+        ];
     }
 
     public function testCustomerIsPersistedWithTheShippingMethod(): void
