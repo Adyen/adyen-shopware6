@@ -205,7 +205,7 @@ class PaymentController
         string $formattedHandlerIdentifier = ''
     ): JsonResponse {
         $orderId = $request->request->get('orderId');
-        $paymentResponse = $this->paymentResponseService->getWithOrderId($orderId, $context->getContext());
+        $paymentResponse = $this->paymentResponseService->getWithOrderId($orderId, $context);
         if (!$paymentResponse) {
             $message = 'Could not find a transaction';
             $this->logger->error($message, ['orderId' => $orderId]);

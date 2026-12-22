@@ -411,14 +411,13 @@ class FrontendProxyController extends StorefrontController
             return new JsonResponse(null, 401);
         }
 
-        $response = $this->paymentController->getPaymentStatus($request, $context);
         $adyenCustomerId = $request->getSession()->get('adyenCustomerId');
 
         if ($adyenCustomerId !== null && !$context->getCustomer()) {
-            $this->expressCheckoutController->changeContext($adyenCustomerId, $context);
+            $context = $this->expressCheckoutController->changeContext($adyenCustomerId, $context);
         }
 
-        return $response;
+        return $this->paymentController->getPaymentStatus($request, $context);
     }
 
     /**
