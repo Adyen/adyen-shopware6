@@ -114,6 +114,55 @@ class PaymentRequestMetadataTest extends AdyenTestCase
         $this->assertEmpty($request->getMetadata());
     }
 
+    public function testOrderRequestRejectsUnapprovedStateDataFields(): void
+    {
+        $request = $this->buildRequest([
+            'paymentMethod' => ['type' => 'klarna'],
+            'origin' => 'https://shop.test',
+            'enablePayOut' => true,
+            'fundRecipient' => ['accountCode' => 'attacker'],
+            'splits' => [['type' => 'MarketPlace', 'account' => 'attacker']],
+        ], self::TRANSACTION_ID);
+
+        $this->assertNull($request->getEnablePayOut());
+        $this->assertNull($request->getFundRecipient());
+        $this->assertNull($request->getSplits());
+        $this->assertSame('klarna', $request->getPaymentMethod()->getType());
+        $this->assertSame('https://shop.test', $request->getOrigin());
+    }
+
+    public function testCartRequestRejectsUnapprovedStateDataFields(): void
+    {
+        $cart = new Cart('cart-token');
+        $cart->setPrice(new CartPrice(
+            10.0,
+            10.0,
+            10.0,
+            new CalculatedTaxCollection(),
+            new TaxRuleCollection(),
+            CartPrice::TAX_STATE_GROSS
+        ));
+
+        $request = $this->createService()->buildPaymentRequestFromCart(
+            $this->createContext(),
+            $cart,
+            'https://shop.test/return',
+            '10001',
+            'paypal',
+            [
+                'paymentMethod' => ['type' => 'paypal'],
+                'enablePayOut' => true,
+                'fundRecipient' => ['accountCode' => 'attacker'],
+                'splits' => [['type' => 'MarketPlace', 'account' => 'attacker']],
+            ]
+        );
+
+        $this->assertNull($request->getEnablePayOut());
+        $this->assertNull($request->getFundRecipient());
+        $this->assertNull($request->getSplits());
+        $this->assertSame('paypal', $request->getPaymentMethod()->getType());
+    }
+
     private function buildRequest(array $stateData, ?string $orderTransactionId): IntegrationPaymentRequest
     {
         $order = new OrderEntity();
@@ -146,8 +195,7 @@ class PaymentRequestMetadataTest extends AdyenTestCase
 
     private function createService(): PaymentRequestService
     {
-        $stateDataValidator = $this->getSimpleMock(CheckoutStateDataValidator::class);
-        $stateDataValidator->method('getValidatedAdditionalData')->willReturnArgument(0);
+        $stateDataValidator = new CheckoutStateDataValidator();
 
         $salesChannelRepository = $this->getSimpleMock(SalesChannelRepository::class);
         $salesChannelRepository->method('getCurrentDomainUrl')->willReturn('https://shop.test');
