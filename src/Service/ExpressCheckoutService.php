@@ -38,7 +38,6 @@ use Exception;
 use JsonException;
 use RuntimeException;
 use Shopware\Core\Checkout\Cart\Cart;
-use Shopware\Core\Checkout\Cart\Delivery\Struct\Delivery;
 use Shopware\Core\Checkout\Cart\Delivery\Struct\ShippingLocation;
 use Shopware\Core\Checkout\Cart\LineItem\LineItem;
 use Shopware\Core\Checkout\Cart\Order\OrderConversionContext;
@@ -1051,10 +1050,8 @@ class ExpressCheckoutService
             $salesChannelWithCurrentShippingMethod = $this->withShippingMethod($salesChannelContext, $method);
 
             $cart = $this->cartService->recalculate($cart, $salesChannelWithCurrentShippingMethod);
-            /** @var Delivery $delivery */
-            $delivery = $cart->getDeliveries()->first();
-            $price = $delivery ? $delivery->getShippingCosts()->getTotalPrice() : 0;
-            $value = $this->currencyUtil->sanitize($price, $currency);
+            // Shopware adds a shipping discount as a further delivery with negative costs, so all deliveries count
+            $value = $this->currencyUtil->sanitize($cart->getShippingCosts()->getTotalPrice(), $currency);
 
             return [
                 'id' => $method->getId(),
