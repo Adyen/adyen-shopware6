@@ -24,6 +24,9 @@
 
 namespace Adyen\Shopware\Test\Unit;
 
+use Adyen\Client;
+use Adyen\Environment;
+use Adyen\HttpClient\ClientInterface;
 use Adyen\Shopware\Service\ClientService;
 use Adyen\Shopware\Service\ExpressCheckoutService;
 use Adyen\Shopware\Service\PaymentMethodsFilterService;
@@ -32,13 +35,23 @@ use Adyen\Shopware\Test\Common\AdyenTestCase;
 use Adyen\Shopware\Util\Currency;
 use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
+use Shopware\Core\Checkout\Cart\Cart;
+use Shopware\Core\Checkout\Cart\Delivery\Struct\Delivery;
+use Shopware\Core\Checkout\Cart\Delivery\Struct\DeliveryCollection;
+use Shopware\Core\Checkout\Cart\Delivery\Struct\DeliveryDate;
+use Shopware\Core\Checkout\Cart\Delivery\Struct\DeliveryPositionCollection;
 use Shopware\Core\Checkout\Cart\Delivery\Struct\ShippingLocation;
 use Shopware\Core\Checkout\Cart\Order\OrderConverter;
+use Shopware\Core\Checkout\Cart\Price\Struct\CalculatedPrice;
+use Shopware\Core\Checkout\Cart\Price\Struct\CartPrice;
 use Shopware\Core\Checkout\Cart\SalesChannel\CartService;
+use Shopware\Core\Checkout\Cart\Tax\Struct\CalculatedTaxCollection;
+use Shopware\Core\Checkout\Cart\Tax\Struct\TaxRuleCollection;
 use Shopware\Core\Checkout\Customer\Aggregate\CustomerAddress\CustomerAddressEntity;
 use Shopware\Core\Checkout\Customer\Aggregate\CustomerGroup\CustomerGroupEntity;
 use Shopware\Core\Checkout\Customer\CustomerEntity;
 use Shopware\Core\Checkout\Payment\PaymentMethodEntity;
+use Shopware\Core\Checkout\Shipping\ShippingMethodCollection;
 use Shopware\Core\Checkout\Shipping\ShippingMethodEntity;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
@@ -360,6 +373,119 @@ class ExpressCheckoutServiceTest extends AdyenTestCase
             $context->getPaymentMethod(),
             $customer
         );
+    }
+
+    /**
+     * @dataProvider shippingCostsProvider
+     */
+    public function testPayPalDeliveryMethodAmountMatchesTheOrderTotal(
+        array $deliveryCosts,
+        int $expectedShippingAmount,
+        int $expectedTotal
+    ): void {
+        $context = $this->createSalesChannelContext();
+        $context->getCurrency()->setIsoCode('EUR');
+        $this->salesChannelContextFactory->method('create')->willReturn($context);
+
+        $country = new CountryEntity();
+        $country->setId('country-de');
+        $this->expressCheckoutRepository->method('resolveCountry')->willReturn($country);
+        $this->expressCheckoutRepository->method('fetchAvailableShippingMethods')
+            ->willReturn(new ShippingMethodCollection([$context->getShippingMethod()]));
+
+        $cart = $this->createCart(79.0, $deliveryCosts, $context->getShippingMethod(), $country);
+        $cartService = $this->getSimpleMock(CartService::class);
+        $cartService->method('getCart')->willReturn($cart);
+        $cartService->method('recalculate')->willReturn($cart);
+
+        $paymentMethodsFilterService = $this->getSimpleMock(PaymentMethodsFilterService::class);
+        $paymentMethodsFilterService->method('getPaymentMethodByFormattedHandler')
+            ->willReturn($context->getPaymentMethod());
+
+        $request = [];
+        $httpClient = $this->createMock(ClientInterface::class);
+        $httpClient->expects($this->once())
+            ->method('requestHttp')
+            ->willReturnCallback(function ($service, $url, $params) use (&$request): array {
+                $request = json_decode(json_encode($params), true);
+
+                return ['paymentData' => 'updated', 'status' => 'success'];
+            });
+        $client = new Client();
+        $client->setEnvironment(Environment::TEST);
+        $client->setHttpClient($httpClient);
+        $clientService = $this->getSimpleMock(ClientService::class);
+        $clientService->method('getClient')->willReturn($client);
+
+        $expressCheckoutService = new ExpressCheckoutService(
+            $cartService,
+            $this->expressCheckoutRepository,
+            $paymentMethodsFilterService,
+            $clientService,
+            new Currency(),
+            $this->contextPersister,
+            $this->getSimpleMock(EntityRepository::class),
+            $this->getSimpleMock(OrderConverter::class),
+            $this->salesChannelContextService,
+            $this->salesChannelContextFactory
+        );
+        $expressCheckoutService->paypalUpdateOrder('cart-token', [], $context, ['countryCode' => 'DE']);
+
+        // PayPal rejects every address unless the offer amount of 79.00 EUR, which the order is created with, and
+        // the selected delivery method add up to the total
+        $this->assertSame($expectedTotal, $request['amount']['value']);
+        $this->assertCount(1, $request['deliveryMethods']);
+        $this->assertTrue($request['deliveryMethods'][0]['selected']);
+        $this->assertSame($expectedShippingAmount, $request['deliveryMethods'][0]['amount']['value']);
+        $this->assertSame($expectedTotal, 7900 + $request['deliveryMethods'][0]['amount']['value']);
+    }
+
+    public static function shippingCostsProvider(): array
+    {
+        return [
+            'no shipping discount' => [[4.99], 499, 8399],
+            'free shipping promotion' => [[4.99, -4.99], 0, 7900],
+            'partial shipping discount' => [[4.99, -2.0], 299, 8199],
+            'no delivery' => [[], 0, 7900],
+        ];
+    }
+
+    /**
+     * Shopware adds a shipping discount to the cart as a further delivery with negative shipping costs.
+     */
+    private function createCart(
+        float $positionPrice,
+        array $deliveryCosts,
+        ShippingMethodEntity $shippingMethod,
+        CountryEntity $country
+    ): Cart {
+        $deliveries = new DeliveryCollection();
+        foreach ($deliveryCosts as $costs) {
+            $deliveries->add(new Delivery(
+                new DeliveryPositionCollection(),
+                new DeliveryDate(new \DateTimeImmutable(), new \DateTimeImmutable()),
+                $shippingMethod,
+                ShippingLocation::createFromCountry($country),
+                new CalculatedPrice($costs, $costs, new CalculatedTaxCollection(), new TaxRuleCollection())
+            ));
+        }
+
+        $total = $positionPrice + array_sum($deliveryCosts);
+        // The cart name is a constructor argument up to Shopware 6.4
+        $cart = (new \ReflectionMethod(Cart::class, '__construct'))->getNumberOfParameters() > 1 ?
+            new Cart('adyen', 'cart-token') :
+            new Cart('cart-token');
+        $cart->setDeliveries($deliveries);
+        $cart->setPrice(new CartPrice(
+            $total,
+            $total,
+            $positionPrice,
+            new CalculatedTaxCollection(),
+            new TaxRuleCollection(),
+            CartPrice::TAX_STATE_GROSS
+        ));
+
+        return $cart;
     }
 
     private function createAddress(string $id): CustomerAddressEntity
