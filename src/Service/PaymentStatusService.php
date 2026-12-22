@@ -67,7 +67,7 @@ class PaymentStatusService
      */
     public function getWithOrderId(string $orderId, SalesChannelContext $context): array
     {
-        $paymentResponse = $this->paymentResponseService->getWithOrderId($orderId, $context->getContext());
+        $paymentResponse = $this->paymentResponseService->getWithOrderId($orderId, $context);
 
         if (empty($paymentResponse)) {
             throw new MissingDataException(

@@ -32,6 +32,7 @@ use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Sorting\FieldSorting;
+use Shopware\Core\System\SalesChannel\SalesChannelContext;
 
 class PaymentResponseService
 {
@@ -59,23 +60,29 @@ class PaymentResponseService
 
     /**
      * @param string $orderId
-     * @param Context $context
+     * @param SalesChannelContext $context
      *
      * @return PaymentResponseEntity|null
      */
-    public function getWithOrderId(string $orderId, Context $context): ?PaymentResponseEntity
+    public function getWithOrderId(string $orderId, SalesChannelContext $context): ?PaymentResponseEntity
     {
+        if (!$context->getCustomerId()) {
+            return null;
+        }
+
         $orderTransaction = $this->orderTransactionRepository
             ->search(
                 (new Criteria())
-                    ->addFilter((new EqualsFilter('orderId', $orderId)))
+                    ->addFilter(new EqualsFilter('orderId', $orderId))
+                    ->addFilter(new EqualsFilter('order.salesChannelId', $context->getSalesChannelId()))
+                    ->addFilter(new EqualsFilter('order.orderCustomer.customerId', $context->getCustomerId()))
                     ->addAssociation('order')
                     ->addSorting(new FieldSorting('createdAt', FieldSorting::DESCENDING)),
-                $context
+                $context->getContext()
             )
             ->first();
 
-        return $this->getWithOrderTransaction($orderTransaction);
+        return $orderTransaction ? $this->getWithOrderTransaction($orderTransaction) : null;
     }
 
     /**
