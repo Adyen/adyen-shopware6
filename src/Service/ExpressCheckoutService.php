@@ -59,6 +59,7 @@ use Shopware\Core\System\SalesChannel\Context\SalesChannelContextService;
 use Shopware\Core\System\SalesChannel\Context\SalesChannelContextServiceInterface;
 use Shopware\Core\System\SalesChannel\Context\SalesChannelContextServiceParameters;
 use Shopware\Core\System\SalesChannel\SalesChannelContext;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 class ExpressCheckoutService
 {
@@ -690,8 +691,14 @@ class ExpressCheckoutService
         array $newShipping = [],
         string $formattedHandlerIdentifier = ''
     ): void {
-        /** @var OrderEntity $order */
         $order = $this->expressCheckoutRepository->getOrderById($orderId, $salesChannelContext->getContext());
+        $customer = $salesChannelContext->getCustomer();
+        if (!$order || !$customer || !$customer->getId() ||
+            $order->getOrderCustomer()?->getCustomerId() !== $customer->getId() ||
+            $order->getSalesChannelId() !== $salesChannelContext->getSalesChannelId()) {
+            throw new AccessDeniedHttpException('Order is not accessible');
+        }
+
         $cartData = $this->createCart(
             '-1',
             1,
