@@ -27,7 +27,7 @@ import './adyen-refund.scss';
 Component.register('adyen-refund', {
     template,
 
-    inject: ['adyenService'],
+    inject: ['adyenService', 'acl'],
 
     mixins: [
         Mixin.getByName('notification')
@@ -60,6 +60,13 @@ Component.register('adyen-refund', {
         };
     },
 
+    computed: {
+        // The refund route requires order.editor, so users without it cannot start a refund.
+        canEditOrder() {
+            return this.acl.can('order.editor');
+        },
+    },
+
     watch: {
         'order.id': {
             immediate: false,
@@ -90,7 +97,7 @@ Component.register('adyen-refund', {
         },
 
         onRefund() {
-            if(this.isLoadingRefund === true) {
+            if(this.isLoadingRefund === true || !this.canEditOrder) {
                 return;
             }
 
