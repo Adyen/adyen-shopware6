@@ -179,8 +179,8 @@ class PostPaymentSubscriber extends StorefrontSubscriber implements EventSubscri
         OrderEntity $order,
         SalesChannelContext $salesChannelContext
     ): array {
-        $orderTransaction = $this->orderTransactionRepository->getFirstAdyenOrderTransactionByStates(
-            $order->getId(),
+        $orderTransaction = $this->orderTransactionRepository->getFirstAdyenOrderTransactionOfOrderByStates(
+            $order,
             [OrderTransactionStates::STATE_AUTHORIZED, OrderTransactionStates::STATE_IN_PROGRESS]
         );
 
@@ -249,8 +249,8 @@ class PostPaymentSubscriber extends StorefrontSubscriber implements EventSubscri
      */
     private function setOrderProcessingNotification(array $frontendData, OrderEntity $order): array
     {
-        $orderTransaction = $this->orderTransactionRepository->getFirstAdyenOrderTransactionByStates(
-            $order->getId(),
+        $orderTransaction = $this->orderTransactionRepository->getFirstAdyenOrderTransactionOfOrderByStates(
+            $order,
             [OrderTransactionStates::STATE_IN_PROGRESS]
         );
 
@@ -276,8 +276,8 @@ class PostPaymentSubscriber extends StorefrontSubscriber implements EventSubscri
      */
     private function buildVoucherActionData(array $frontendData, OrderEntity $order): array
     {
-        $orderTransaction = $this->orderTransactionRepository->getFirstAdyenOrderTransactionByStates(
-            $order->getId(),
+        $orderTransaction = $this->orderTransactionRepository->getFirstAdyenOrderTransactionOfOrderByStates(
+            $order,
             [OrderTransactionStates::STATE_IN_PROGRESS]
         );
 

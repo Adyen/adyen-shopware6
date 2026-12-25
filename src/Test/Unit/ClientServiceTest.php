@@ -24,6 +24,7 @@
 
 namespace Adyen\Shopware\Test\Unit;
 
+use Adyen\AdyenException;
 use Adyen\Client;
 use Adyen\Environment;
 use Adyen\Shopware\Service\ClientService;
@@ -35,7 +36,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
-use Psr\Log\LoggerInterface;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 
 class ClientServiceTest extends AdyenTestCase
@@ -45,6 +45,7 @@ class ClientServiceTest extends AdyenTestCase
     private ClientService $clientService;
     private ConfigurationService&MockObject $configurationService;
     private RecordingLogger $apiLogger;
+    private RecordingLogger $genericLogger;
 
     protected function setUp(): void
     {
@@ -59,10 +60,11 @@ class ClientServiceTest extends AdyenTestCase
 
         $this->configurationService = $this->getSimpleMock(ConfigurationService::class);
         $this->apiLogger = new RecordingLogger();
+        $this->genericLogger = new RecordingLogger();
 
         $this->clientService = new ClientService(
             $this->getSimpleMock(EntityRepository::class),
-            $this->createMock(LoggerInterface::class),
+            $this->genericLogger,
             $this->apiLogger,
             '6.6.10.0',
             $this->configurationService,
@@ -114,6 +116,59 @@ class ClientServiceTest extends AdyenTestCase
 
         $this->assertNoPersonalDataLogged($this->apiLogger);
         $this->assertSame('Authorised', $this->apiLogger->records[0]['context']['body']['resultCode']);
+    }
+
+    public function testSendsLiveRequestsToTheCheckoutHostOfThePrefix(): void
+    {
+        $this->givenConfiguration(Environment::LIVE, " 1797a841fbb37ca7-AdyenDemo \n");
+
+        $client = $this->clientService->getClient('sales-channel-1');
+
+        $this->assertSame(
+            'https://1797a841fbb37ca7-AdyenDemo-checkout-live.adyenpayments.com/checkout',
+            $client->getConfig()->get('endpointCheckout')
+        );
+        $this->assertSame('1797a841fbb37ca7-AdyenDemo', $client->getConfig()->get('prefix'));
+    }
+
+    #[DataProvider('unsafePrefixProvider')]
+    public function testRefusesALivePrefixThatChangesTheHost(string $prefix): void
+    {
+        $this->givenConfiguration(Environment::LIVE, $prefix);
+
+        try {
+            $this->clientService->getClient('sales-channel-1');
+            $this->fail('A client with an unsafe live endpoint URL prefix was created.');
+        } catch (AdyenException $exception) {
+            $this->assertStringContainsString('live endpoint URL prefix', $exception->getMessage());
+        }
+
+        $this->assertStringContainsString('live endpoint URL prefix', $this->genericLogger->dump());
+    }
+
+    public static function unsafePrefixProvider(): array
+    {
+        return [
+            'fragment' => ['attacker.example/#'],
+            'user info' => ['user@attacker.example:443/'],
+            'whole URL' => ['https://1797a841fbb37ca7-AdyenDemo'],
+        ];
+    }
+
+    public function testIgnoresThePrefixInTheTestEnvironment(): void
+    {
+        $this->givenConfiguration(Environment::TEST, 'attacker.example/#');
+
+        $client = $this->clientService->getClient('sales-channel-1');
+
+        $this->assertSame(Client::ENDPOINT_CHECKOUT_TEST, $client->getConfig()->get('endpointCheckout'));
+    }
+
+    private function givenConfiguration(string $environment, string $prefix): void
+    {
+        $this->configurationService->method('getEnvironment')->willReturn($environment);
+        $this->configurationService->method('getApiKey')->willReturn('api-key');
+        $this->configurationService->method('getLiveEndpointUrlPrefix')->willReturn($prefix);
     }
 
     public static function environmentProvider(): array

@@ -671,7 +671,7 @@ class ExpressCheckoutService
     }
 
     /**
-     * @param string $orderId
+     * @param OrderEntity $shopperOrder An order that OrderAccessService returned.
      * @param SalesChannelContext $salesChannelContext
      * @param array $newAddress
      * @param array $newShipping
@@ -684,12 +684,14 @@ class ExpressCheckoutService
      * @throws ResolveShippingMethodException
      */
     public function updateShopOrder(
-        string $orderId,
+        OrderEntity $shopperOrder,
         SalesChannelContext $salesChannelContext,
         array $newAddress = [],
         array $newShipping = [],
         string $formattedHandlerIdentifier = ''
     ): void {
+        $orderId = $shopperOrder->getId();
+        // Reloaded with the associations the update needs.
         /** @var OrderEntity $order */
         $order = $this->expressCheckoutRepository->getOrderById($orderId, $salesChannelContext->getContext());
         $cartData = $this->createCart(
