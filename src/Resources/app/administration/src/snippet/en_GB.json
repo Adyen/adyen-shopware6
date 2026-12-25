@@ -66,6 +66,13 @@
             "delayDaysError": "Capture delay (days) must be a whole number between 1 and 7 when Delayed capture is selected.",
             "orderStateError": "Select an order shipping state for triggering capture when Capture on shipment is selected.",
             "rescheduleTimeError": "Capture retry interval (seconds) must be a whole number of at least 1 when Capture on shipment is selected."
+        },
+        "webhookSettings": {
+            "hmacKeyMissingError": "Enter the HMAC key of your Adyen webhook for the selected environment. Webhooks without a valid HMAC signature are rejected.",
+            "hmacKeyInvalidError": "The HMAC key must be the hexadecimal key from your Adyen Customer Area."
+        },
+        "liveEndpointUrlPrefix": {
+            "invalidError": "The live endpoint URL prefix can contain only letters, digits and hyphens. Copy it from your live Customer Area > Developers > API URLs > Prefix, without https:// and without the rest of the URL."
         }
     }
 }

@@ -15,6 +15,12 @@
                             {% block sw_data_grid_column_actions_reschedule %}
                                 <sw-context-menu-item
                                     v-if="item.canBeRescheduled"
+                                    v-tooltip="{
+                                        message: $tc('sw-privileges.tooltip.warning'),
+                                        disabled: canEditOrder,
+                                        showOnDisabledElements: true
+                                    }"
+                                    :disabled="!canEditOrder"
                                     @click="onReschedule(item)"
                                 >
                                     {{ $tc('adyen.reprocessNotification') }}

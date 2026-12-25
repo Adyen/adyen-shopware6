@@ -27,13 +27,13 @@ namespace Adyen\Shopware\Service\Repository;
 use Adyen\Shopware\Service\ConfigurationService;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionCollection;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
+use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsAnyFilter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Sorting\FieldSorting;
-use Shopware\Core\System\SalesChannel\SalesChannelContext;
 
 class OrderTransactionRepository
 {
@@ -53,30 +53,35 @@ class OrderTransactionRepository
     }
 
     /**
+     * Searches every order, whoever placed it: merchant side only (administration, webhooks, scheduled tasks).
+     * Shopper code uses getFirstAdyenOrderTransactionOfOrderByStates.
+     *
      * @param string $orderId
      * @param array $states
-     * @param SalesChannelContext|null $context Limits the search to the sales channel and customer of the context.
      *
      * @return OrderTransactionEntity|null
      */
-    public function getFirstAdyenOrderTransactionByStates(
-        string $orderId,
-        array $states,
-        ?SalesChannelContext $context = null
-    ): ?OrderTransactionEntity {
+    public function getFirstAdyenOrderTransactionByStates(string $orderId, array $states): ?OrderTransactionEntity
+    {
         $criteria = $this->createAdyenTransactionsByStatesCriteria($orderId, $states);
-
-        if ($context) {
-            $criteria->addFilter(new EqualsFilter('order.salesChannelId', $context->getSalesChannelId()));
-            $criteria->addFilter(new EqualsFilter('order.orderCustomer.customerId', $context->getCustomerId()));
-        }
-
         $criteria->setLimit(1);
 
-        return $this->orderTransactionRepository->search(
-            $criteria,
-            $context ? $context->getContext() : Context::createDefaultContext()
-        )->first();
+        return $this->orderTransactionRepository->search($criteria, Context::createDefaultContext())->first();
+    }
+
+    /**
+     * The first Adyen transaction of an order that OrderAccessService returned to shopper code.
+     *
+     * @param OrderEntity $order
+     * @param array $states
+     *
+     * @return OrderTransactionEntity|null
+     */
+    public function getFirstAdyenOrderTransactionOfOrderByStates(
+        OrderEntity $order,
+        array $states
+    ): ?OrderTransactionEntity {
+        return $this->getFirstAdyenOrderTransactionByStates($order->getId(), $states);
     }
 
     /**
