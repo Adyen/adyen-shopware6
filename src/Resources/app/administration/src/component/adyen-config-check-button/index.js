@@ -26,7 +26,7 @@ import template from './adyen-config-check-button.html.twig';
 Component.register('adyen-config-check-button', {
     template,
 
-    inject: ['adyenService'],
+    inject: ['adyenService', 'acl'],
 
     mixins: [
         Mixin.getByName('notification')
@@ -40,6 +40,11 @@ Component.register('adyen-config-check-button', {
     },
 
     computed: {
+        // The check route requires system.plugin_maintain.
+        canCheck() {
+            return this.acl.can('system.plugin_maintain');
+        },
+
         pluginConfig() {
             // Plugin config moved up by one level in Shopware >= v6.3.4.1
             // i.e. from this.$parent.$parent.$parent to this.$parent.$parent.$parent.$parent
@@ -61,6 +66,10 @@ Component.register('adyen-config-check-button', {
         },
 
         check() {
+            if (this.isLoading || !this.canCheck) {
+                return;
+            }
+
             this.isLoading = true;
             this.adyenService.check(this.pluginConfig).then((res) => {
                 if (res.success) {
@@ -75,7 +84,12 @@ Component.register('adyen-config-check-button', {
                         message: this.$tc(res.message ? res.message : 'adyen.configTestFail')
                     });
                 }
-
+            }).catch(() => {
+                this.createNotificationError({
+                    title: this.$tc('adyen.configTestTitle'),
+                    message: this.$tc('adyen.configTestFail')
+                });
+            }).finally(() => {
                 this.isLoading = false;
             });
         }

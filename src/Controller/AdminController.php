@@ -34,6 +34,7 @@ use Adyen\Shopware\Service\AdyenPaymentService;
 use Adyen\Shopware\Service\CaptureConfigurationService;
 use Adyen\Shopware\Service\CaptureService;
 use Adyen\Shopware\Service\ConfigurationService;
+use Adyen\Shopware\Service\LiveEndpointUrlPrefix;
 use Adyen\Shopware\Service\NotificationService;
 use Adyen\Shopware\Service\RefundService;
 use Adyen\Shopware\Service\Repository\AdyenPaymentCaptureRepository;
@@ -208,21 +209,30 @@ class AdminController
      *
      * @return JsonResponse
      */
-    #[Route('/api/_action/adyen/verify', name: 'api.action.adyen.verify', methods: ['POST', 'GET'])]
+    #[Route(
+        '/api/_action/adyen/verify',
+        name: 'api.action.adyen.verify',
+        defaults: ['_acl' => ['system.plugin_maintain']],
+        methods: ['POST', 'GET']
+    )]
     public function check(RequestDataBag $dataBag): JsonResponse
     {
         try {
-            $client = new Client();
             $environment = $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.environment') ?
                 'live' :
                 'test';
+            $liveEndpointUrlPrefix = LiveEndpointUrlPrefix::normalize(
+                $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.liveEndpointUrlPrefix')
+            );
+            if ($environment === 'live' && !LiveEndpointUrlPrefix::isValid($liveEndpointUrlPrefix)) {
+                return new JsonResponse(['success' => false, 'message' => 'adyen.liveEndpointUrlPrefix.invalidError']);
+            }
+
+            $client = new Client();
             $client->setXApiKey(
                 $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.apiKey' . ucfirst($environment))
             );
-            $client->setEnvironment(
-                $environment,
-                $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.liveEndpointUrlPrefix')
-            );
+            $client->setEnvironment($environment, $liveEndpointUrlPrefix !== '' ? $liveEndpointUrlPrefix : null);
             $service = new Checkout($client);
 
             $params = [
@@ -248,7 +258,12 @@ class AdminController
      *
      * @return JsonResponse
      */
-    #[Route('/api/adyen/capture', name: 'api.adyen_payment_capture.post', methods: ['POST'])]
+    #[Route(
+        '/api/adyen/capture',
+        name: 'api.adyen_payment_capture.post',
+        defaults: ['_acl' => ['order.editor']],
+        methods: ['POST']
+    )]
     public function sendCaptureRequest(Request $request): JsonResponse
     {
         $context = Context::createDefaultContext();
@@ -307,7 +322,12 @@ class AdminController
      *
      * @return JsonResponse
      */
-    #[Route('/api/adyen/orders/{orderId}/captures', name: 'api.adyen_payment_capture.get', methods: ['GET'])]
+    #[Route(
+        '/api/adyen/orders/{orderId}/captures',
+        name: 'api.adyen_payment_capture.get',
+        defaults: ['_acl' => ['order.viewer']],
+        methods: ['GET']
+    )]
     public function getCaptureRequests(string $orderId): JsonResponse
     {
         $captureRequests = $this->adyenPaymentCaptureRepository->getCaptureRequestsByOrderId($orderId);
@@ -325,6 +345,7 @@ class AdminController
     #[Route(
         '/api/adyen/orders/{orderId}/is-capture-allowed',
         name: 'api.adyen_payment_capture_allowed.get',
+        defaults: ['_acl' => ['order.viewer']],
         methods: ['GET']
     )]
     public function isCaptureAllowed(string $orderId): JsonResponse
@@ -362,6 +383,7 @@ class AdminController
     #[Route(
         '/api/adyen/orders/{orderId}/is-manual-capture-enabled',
         name: 'api.adyen_payment_capture_enabled.get',
+        defaults: ['_acl' => ['order.viewer']],
         methods: ['GET']
     )]
     public function isManualCaptureEnabled(string $orderId): JsonResponse
@@ -390,7 +412,12 @@ class AdminController
      *
      * @return JsonResponse
      */
-    #[Route('/api/adyen/refunds', name: 'api.adyen_refund.post', methods: ['POST'])]
+    #[Route(
+        '/api/adyen/refunds',
+        name: 'api.adyen_refund.post',
+        defaults: ['_acl' => ['order.editor']],
+        methods: ['POST']
+    )]
     public function postRefund(Request $request): JsonResponse
     {
         $context = Context::createDefaultContext();
@@ -449,7 +476,12 @@ class AdminController
      *
      * @return JsonResponse
      */
-    #[Route('/api/adyen/orders/{orderId}/refunds', name: 'api.adyen_refund.get', methods: ['GET'])]
+    #[Route(
+        '/api/adyen/orders/{orderId}/refunds',
+        name: 'api.adyen_refund.get',
+        defaults: ['_acl' => ['order.viewer']],
+        methods: ['GET']
+    )]
     public function getRefunds(string $orderId): JsonResponse
     {
         $refunds = $this->adyenRefundRepository->getRefundsByOrderId($orderId);
@@ -464,7 +496,12 @@ class AdminController
      *
      * @return JsonResponse
      */
-    #[Route('/api/adyen/orders/{orderId}/notifications', name: 'api.adyen_notifications.get', methods: ['GET'])]
+    #[Route(
+        '/api/adyen/orders/{orderId}/notifications',
+        name: 'api.adyen_notifications.get',
+        defaults: ['_acl' => ['order.viewer']],
+        methods: ['GET']
+    )]
     public function getOrderNotifications(string $orderId): JsonResponse
     {
         $order = $this->orderRepository->getOrder($orderId, Context::createDefaultContext());
@@ -502,7 +539,12 @@ class AdminController
      *
      * @return JsonResponse
      */
-    #[Route('/api/adyen/orders/{orderId}/partial-payments', name: 'api.adyen_partial_payments.get', methods: ['GET'])]
+    #[Route(
+        '/api/adyen/orders/{orderId}/partial-payments',
+        name: 'api.adyen_partial_payments.get',
+        defaults: ['_acl' => ['order.viewer']],
+        methods: ['GET']
+    )]
     public function getPartialPayments(string $orderId): JsonResponse
     {
         $order = $this->orderRepository->getOrder($orderId, Context::createDefaultContext());
@@ -568,6 +610,7 @@ class AdminController
     #[Route(
         '/api/adyen/reschedule-notification/{notificationId}',
         name: 'admin.action.adyen.reschedule-notification',
+        defaults: ['_acl' => ['order.editor']],
         methods: ['GET']
     )]
     public function rescheduleNotification(string $notificationId): JsonResponse
@@ -601,6 +644,7 @@ class AdminController
     #[Route(
         '/api/adyen/orders/{orderId}/is-adyen-order',
         name: 'api.adyen_is_adyen_order.get',
+        defaults: ['_acl' => ['order.viewer']],
         methods: ['GET']
     )]
     public function isAdyenOrder(string $orderId): JsonResponse

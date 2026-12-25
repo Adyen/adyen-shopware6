@@ -33,7 +33,7 @@ use Adyen\Shopware\Exception\IncompleteExpressCheckoutCustomerDataException;
 use Adyen\Shopware\Exception\MissingExpressCheckoutCustomerDataException;
 use Adyen\Shopware\Exception\PaymentReversedException;
 use Adyen\Shopware\Exception\ValidationException;
-use Adyen\Shopware\Service\AdyenPaymentService;
+use Adyen\Shopware\Service\OrderAccessService;
 use Adyen\Shopware\Service\PaypalPaymentService;
 use Adyen\Shopware\Util\ShopwarePaymentTokenValidator;
 use Error;
@@ -44,9 +44,12 @@ use Shopware\Core\Checkout\Cart\SalesChannel\AbstractCartOrderRoute;
 use Shopware\Core\Checkout\Cart\SalesChannel\CartService;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStates;
 use Shopware\Core\Checkout\Order\Exception\EmptyCartException;
+use Shopware\Core\Checkout\Order\OrderException;
 use Shopware\Core\Checkout\Order\SalesChannel\SetPaymentOrderRouteResponse;
 use Shopware\Core\Checkout\Payment\SalesChannel\AbstractHandlePaymentMethodRoute;
 use Shopware\Core\Checkout\Payment\SalesChannel\HandlePaymentMethodRouteResponse;
+use Shopware\Core\Framework\ShopwareHttpException;
+use Shopware\Core\Framework\Uuid\Uuid;
 use Shopware\Core\Framework\Validation\DataBag\RequestDataBag;
 use Shopware\Core\System\SalesChannel\SalesChannelContext;
 use Shopware\Storefront\Controller\StorefrontController;
@@ -109,11 +112,6 @@ class FrontendProxyController extends StorefrontController
     private ShopwarePaymentTokenValidator $paymentTokenValidator;
 
     /**
-     * @var AdyenPaymentService
-     */
-    private AdyenPaymentService $adyenPaymentService;
-
-    /**
      * @var RequestStack $requestStack
      */
     private RequestStack $requestStack;
@@ -129,6 +127,11 @@ class FrontendProxyController extends StorefrontController
     private LoggerInterface $logger;
 
     /**
+     * @var OrderAccessService $orderAccessService
+     */
+    private OrderAccessService $orderAccessService;
+
+    /**
      * @param AbstractCartOrderRoute $cartOrderRoute
      * @param AbstractHandlePaymentMethodRoute $handlePaymentMethodRoute
      * @param CartService $cartService
@@ -138,10 +141,10 @@ class FrontendProxyController extends StorefrontController
      * @param DonateController $donateController
      * @param ExpressCheckoutController $expressCheckoutController
      * @param ShopwarePaymentTokenValidator $paymentTokenValidator
-     * @param AdyenPaymentService $adyenPaymentService
      * @param RequestStack $requestStack
      * @param PaypalPaymentService $paypalPaymentService
      * @param LoggerInterface $logger
+     * @param OrderAccessService $orderAccessService
      */
     public function __construct(//NOSONAR
         AbstractCartOrderRoute $cartOrderRoute,//NOSONAR
@@ -153,10 +156,10 @@ class FrontendProxyController extends StorefrontController
         DonateController $donateController,//NOSONAR
         ExpressCheckoutController $expressCheckoutController,
         ShopwarePaymentTokenValidator $paymentTokenValidator,//NOSONAR
-        AdyenPaymentService $adyenPaymentService,//NOSONAR
         RequestStack $requestStack,//NOSONAR
         PaypalPaymentService $paypalPaymentService,//NOSONAR
-        LoggerInterface $logger//NOSONAR
+        LoggerInterface $logger,//NOSONAR
+        OrderAccessService $orderAccessService//NOSONAR
     ) {
         //NOSONAR
         $this->cartOrderRoute = $cartOrderRoute;
@@ -168,10 +171,10 @@ class FrontendProxyController extends StorefrontController
         $this->donateController = $donateController;
         $this->expressCheckoutController = $expressCheckoutController;
         $this->paymentTokenValidator = $paymentTokenValidator;
-        $this->adyenPaymentService = $adyenPaymentService;
         $this->requestStack = $requestStack;
         $this->paypalPaymentService = $paypalPaymentService;
         $this->logger = $logger;
+        $this->orderAccessService = $orderAccessService;
     }
 
     #[Route(
@@ -224,6 +227,10 @@ class FrontendProxyController extends StorefrontController
             return new JsonResponse(null, 401);
         }
 
+        if (!$this->canPayOrder($request, $salesChannelContext, false)) {
+            return new JsonResponse(null, 404);
+        }
+
         $errorUrl = $this->overridePaymentReturnUrls($request);
 
         $routeResponse = $this->handlePaymentMethodRoute->load($request, $salesChannelContext);
@@ -264,6 +271,7 @@ class FrontendProxyController extends StorefrontController
             );
 
             $this->requestStack->getSession()->set('adyenCustomerId', $cartData['customerId']);
+            $this->requestStack->getSession()->set('adyenExpressOrderId', $order->getId());
             $this->requestStack->getSession()->set(
                 'adyenFormattedHandlerIdentifier',
                 $data->get('formattedHandlerIdentifier') ?? ''
@@ -331,6 +339,10 @@ class FrontendProxyController extends StorefrontController
             $salesChannelContext = $this->expressCheckoutController->changeContext($customerId, $salesChannelContext);
         }
 
+        if (!$this->canPayOrder($request, $salesChannelContext, true)) {
+            return new JsonResponse(null, 404);
+        }
+
         $errorUrl = $this->overridePaymentReturnUrls($request);
 
         $routeResponse = $this->handlePaymentMethodRoute->load($request, $salesChannelContext);
@@ -356,7 +368,30 @@ class FrontendProxyController extends StorefrontController
 
         $transactionId = $request->get('transactionId');
         $orderId = $request->get('orderId') ?? '';
-        $transaction = $this->adyenPaymentService->getPaymentTransactionStruct($transactionId, $salesChannelContext);
+
+        // A missing transaction and the transaction of another shopper both go to the finish page, which shows the
+        // order only to its shopper, so that the response tells nothing about the transaction.
+        $finishPage = fn(): RedirectResponse =>
+            $this->redirectToRoute('frontend.checkout.finish.page', ['orderId' => $orderId]);
+        if (!is_string($transactionId) || !Uuid::isValid($transactionId)) {
+            return $finishPage();
+        }
+
+        $expressOrderId = $request->getSession()->get('adyenExpressOrderId');
+        $expressOrderId = is_string($expressOrderId) ? $expressOrderId : null;
+        $transaction = $this->orderAccessService->findOrderTransaction(
+            $transactionId,
+            $salesChannelContext,
+            ['stateMachineState'],
+            $expressOrderId,
+            $this->getExpressCustomerId($request, $expressOrderId)
+        );
+        if (!$transaction) {
+            return $finishPage();
+        }
+
+        // The pages show the order of the transaction, whatever order ID the request names.
+        $orderId = $transaction->getOrderId();
         $transactionState = $transaction->getStateMachineState();
         $transactionStateTechnicalName = $transactionState ?
             $transactionState->getTechnicalName() : OrderTransactionStates::STATE_FAILED;
@@ -411,7 +446,11 @@ class FrontendProxyController extends StorefrontController
             return new JsonResponse(null, 401);
         }
 
-        $response = $this->paymentController->getPaymentStatus($request, $context);
+        $response = $this->paymentController->handlePaymentStatus(
+            $request,
+            $context,
+            $this->getExpressCustomerId($request, $request->request->get('orderId'))
+        );
         $adyenCustomerId = $request->getSession()->get('adyenCustomerId');
 
         if ($adyenCustomerId !== null && !$context->getCustomer()) {
@@ -437,7 +476,12 @@ class FrontendProxyController extends StorefrontController
         }
         $formattedHandler = $request->getSession()->get('adyenFormattedHandlerIdentifier') ?? '';
 
-        return $this->paymentController->postPaymentDetails($request, $context, $formattedHandler);
+        return $this->paymentController->handlePaymentDetails(
+            $request,
+            $context,
+            $formattedHandler,
+            $this->getExpressCustomerId($request, $request->request->get('orderId'))
+        );
     }
 
     #[Route(
@@ -454,7 +498,23 @@ class FrontendProxyController extends StorefrontController
             return new JsonResponse(null, 401);
         }
 
-        return $this->paymentController->updatePaymentMethod($request, $context);
+        try {
+            return $this->paymentController->updatePaymentMethod($request, $context);
+        } catch (ShopwareHttpException $exception) {
+            // The core refuses the change, for example after a webhook changed the transaction state, or cannot
+            // cancel an earlier transaction. The storefront script expects JSON in both cases.
+            if (!$exception instanceof OrderException) {
+                $this->logger->warning(
+                    'The payment method of the order could not be changed.',
+                    ['orderId' => $request->request->get('orderId'), 'errorCode' => $exception->getErrorCode()]
+                );
+            }
+
+            return new JsonResponse(
+                ['success' => false, 'errorCode' => $exception->getErrorCode()],
+                $exception->getStatusCode()
+            );
+        }
     }
 
     #[Route(
@@ -537,7 +597,11 @@ class FrontendProxyController extends StorefrontController
             return new JsonResponse(null, 401);
         }
 
-        return $this->donateController->donate($request, $context);
+        return $this->donateController->handleDonation(
+            $request,
+            $context,
+            $this->getExpressCustomerId($request, $request->request->get('orderId'))
+        );
     }
 
     #[Route(
@@ -778,6 +842,50 @@ class FrontendProxyController extends StorefrontController
             ],
             400
         );
+    }
+
+    /**
+     * The core route skips its login check when it is called directly, and for a context without a customer it
+     * matches the orders whose customer was deleted. Like the core route, the order ID in the body wins.
+     *
+     * @param bool $isExpressPayment The express payment switched the context to the customer of the express order.
+     */
+    private function canPayOrder(
+        Request $request,
+        SalesChannelContext $salesChannelContext,
+        bool $isExpressPayment
+    ): bool {
+        $orderId = $request->request->get('orderId') ?? $request->query->get('orderId');
+        if (!is_string($orderId)) {
+            return false;
+        }
+
+        return $this->orderAccessService->findOrder(
+            $orderId,
+            $salesChannelContext,
+            [],
+            $isExpressPayment ? $this->getExpressCustomerId($request, $orderId) : null
+        ) !== null;
+    }
+
+    /**
+     * @param Request $request
+     * @param mixed $orderId The order of the request.
+     *
+     * @return string|null The customer the express checkout of this storefront session created the order for, or
+     * null for any other order.
+     */
+    private function getExpressCustomerId(Request $request, mixed $orderId): ?string
+    {
+        $session = $request->getSession();
+        $customerId = $session->get('adyenCustomerId');
+
+        if (!is_string($customerId) || $customerId === '' || !is_string($orderId)
+            || $orderId !== $session->get('adyenExpressOrderId')) {
+            return null;
+        }
+
+        return $customerId;
     }
 
     /**
