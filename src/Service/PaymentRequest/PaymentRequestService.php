@@ -207,12 +207,12 @@ class PaymentRequestService
         ?CaptureConfiguration $captureConfiguration = null,
         ?string $orderTransactionId = null
     ): IntegrationPaymentRequest {
-        $paymentRequest = new IntegrationPaymentRequest($stateData);
-
         $additionalData = $stateData['additionalData'] ?? [];
 
-        // Validate state.data for payment and build request object
+        // The state data comes from the storefront: only the validated keys may populate the request, so that the
+        // shopper cannot set fields such as fraudOffset, splits or mpiData.
         $stateData = $this->checkoutStateDataValidator->getValidatedAdditionalData($stateData);
+        $paymentRequest = new IntegrationPaymentRequest($stateData);
 
         // Set payment method
         $paymentMethod = new CheckoutPaymentMethod($stateData['paymentMethod'] ?? null);
@@ -336,12 +336,12 @@ class PaymentRequestService
         bool $includeShipping = true,
         ?CaptureConfiguration $captureConfiguration = null
     ): IntegrationPaymentRequest {
+        // The state data comes from the storefront: only the validated keys may populate the request, as for the
+        // order request.
+        $stateData = $this->checkoutStateDataValidator->getValidatedAdditionalData($stateData);
         $paymentRequest = new IntegrationPaymentRequest($stateData);
         // The state data comes from the storefront, so its metadata is not sent, as for the order request.
         $paymentRequest->setMetadata(null);
-
-        // Validate state.data
-        $stateData = $this->checkoutStateDataValidator->getValidatedAdditionalData($stateData);
 
         // Set payment method
         $paymentMethod = new CheckoutPaymentMethod($stateData['paymentMethod'] ?? null);

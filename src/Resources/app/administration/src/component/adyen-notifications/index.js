@@ -27,7 +27,7 @@ import template from './adyen-notifications.html.twig';
 Component.register('adyen-notifications', {
     template,
 
-    inject: ['adyenService'],
+    inject: ['adyenService', 'acl'],
 
     mixins: [
         Mixin.getByName('notification')
@@ -58,6 +58,13 @@ Component.register('adyen-notifications', {
         }
     },
 
+    computed: {
+        // The reschedule route requires order.editor, so users without it cannot reprocess a notification.
+        canEditOrder() {
+            return this.acl.can('order.editor');
+        },
+    },
+
     watch: {
         'order.id': {
             immediate: false,
@@ -83,6 +90,10 @@ Component.register('adyen-notifications', {
         },
 
         onReschedule(item) {
+            if (!this.canEditOrder) {
+                return;
+            }
+
             this.adyenService.rescheduleNotification(item.notificationId).then((response) => {
                 this.createNotificationSuccess({
                     title: this.$tc('adyen.reprocessNotification'),

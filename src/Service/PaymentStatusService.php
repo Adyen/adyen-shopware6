@@ -30,6 +30,7 @@ use Adyen\Model\Checkout\PaymentResponseAction;
 use Adyen\Model\Checkout\ResponsePaymentMethod;
 use Adyen\Shopware\Handlers\PaymentResponseHandler;
 use JsonException;
+use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\System\SalesChannel\SalesChannelContext;
 
 class PaymentStatusService
@@ -57,7 +58,7 @@ class PaymentStatusService
     }
 
     /**
-     * @param string $orderId
+     * @param OrderEntity $order An order that OrderAccessService returned.
      * @param SalesChannelContext $context
      *
      * @return array
@@ -65,13 +66,13 @@ class PaymentStatusService
      * @throws JsonException
      * @throws MissingDataException
      */
-    public function getWithOrderId(string $orderId, SalesChannelContext $context): array
+    public function getWithOrder(OrderEntity $order, SalesChannelContext $context): array
     {
-        $paymentResponse = $this->paymentResponseService->getWithOrderId($orderId, $context->getContext());
+        $paymentResponse = $this->paymentResponseService->getWithOrder($order, $context->getContext());
 
         if (empty($paymentResponse)) {
             throw new MissingDataException(
-                'Payment response cannot be found for order id: ' . $orderId . '!'
+                'Payment response cannot be found for order id: ' . $order->getId() . '!'
             );
         }
 
