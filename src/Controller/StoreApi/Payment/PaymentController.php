@@ -28,6 +28,7 @@ use Adyen\Model\Checkout\PaymentDetailsRequest;
 use Adyen\Shopware\Exception\ResolveCountryException;
 use Adyen\Shopware\Exception\ResolveShippingMethodException;
 use Adyen\Shopware\Service\ExpressCheckoutService;
+use Adyen\Shopware\Service\OrderAccessService;
 use Adyen\Shopware\Util\CheckoutStateDataValidator;
 use Adyen\Shopware\Util\LogDataFilter;
 use Adyen\Shopware\Exception\PaymentFailedException;
@@ -37,25 +38,17 @@ use Adyen\Shopware\Service\PaymentDetailsService;
 use Adyen\Shopware\Service\PaymentMethodsService;
 use Adyen\Shopware\Service\PaymentResponseService;
 use Adyen\Shopware\Service\PaymentStatusService;
-use Adyen\Shopware\Service\Repository\OrderRepository;
 use JsonException;
 use Psr\Log\LoggerInterface;
-use Shopware\Core\Checkout\Cart\Price\Struct\CalculatedPrice;
-use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
-use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStates;
-use Shopware\Core\Checkout\Order\OrderEntity;
-use Shopware\Core\Checkout\Order\SalesChannel\OrderService;
+use Shopware\Core\Checkout\Order\SalesChannel\AbstractSetPaymentOrderRoute;
 use Shopware\Core\Checkout\Order\SalesChannel\SetPaymentOrderRouteResponse;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
-use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
-use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter;
-use Shopware\Core\Framework\Uuid\Uuid;
+use Shopware\Core\Framework\DataAbstractionLayer\Exception\EntityNotFoundException;
 use Shopware\Core\System\SalesChannel\SalesChannelContext;
 use Shopware\Core\System\StateMachine\StateMachineRegistry;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
 use Symfony\Component\Routing\Annotation\Route;
 use OpenApi\Annotations as OA;
 
@@ -92,14 +85,6 @@ class PaymentController
      */
     private PaymentResponseService $paymentResponseService;
     /**
-     * @var OrderRepository
-     */
-    private OrderRepository $orderRepository;
-    /**
-     * @var OrderService
-     */
-    private OrderService $orderService;
-    /**
      * @var EntityRepository
      */
     private EntityRepository $orderTransactionRepository;
@@ -119,13 +104,13 @@ class PaymentController
     /** @var ExpressCheckoutService */
     private ExpressCheckoutService $expressCheckoutService;
     /**
-     * @var OrderTransactionStateHandler
+     * @var OrderAccessService
      */
-    private OrderTransactionStateHandler $orderTransactionStateHandler;
+    private OrderAccessService $orderAccessService;
     /**
-     * @var EntityRepository
+     * @var AbstractSetPaymentOrderRoute
      */
-    private EntityRepository $stateMachineRepo;
+    private AbstractSetPaymentOrderRoute $setPaymentOrderRoute;
 
     /**
      * StoreApiController constructor.
@@ -136,14 +121,12 @@ class PaymentController
      * @param PaymentStatusService $paymentStatusService
      * @param PaymentResponseHandler $paymentResponseHandler
      * @param PaymentResponseService $paymentResponseService
-     * @param OrderRepository $orderRepository
-     * @param OrderService $orderService
      * @param StateMachineRegistry $stateMachineRegistry
-     * @param EntityRepository $stateMachineRepo
      * @param EntityRepository $orderTransactionRepository
      * @param ConfigurationService $configurationService
      * @param ExpressCheckoutService $expressCheckoutService
-     * @param OrderTransactionStateHandler $orderTransactionStateHandler
+     * @param OrderAccessService $orderAccessService
+     * @param AbstractSetPaymentOrderRoute $setPaymentOrderRoute
      * @param LoggerInterface $logger
      */
     public function __construct(
@@ -153,14 +136,12 @@ class PaymentController
         PaymentStatusService $paymentStatusService,
         PaymentResponseHandler $paymentResponseHandler,
         PaymentResponseService $paymentResponseService,
-        OrderRepository $orderRepository,
-        OrderService $orderService,
         StateMachineRegistry $stateMachineRegistry,
-        EntityRepository $stateMachineRepo,
         EntityRepository $orderTransactionRepository,
         ConfigurationService $configurationService,
         ExpressCheckoutService $expressCheckoutService,
-        OrderTransactionStateHandler $orderTransactionStateHandler,
+        OrderAccessService $orderAccessService,
+        AbstractSetPaymentOrderRoute $setPaymentOrderRoute,
         LoggerInterface $logger
     ) {
         $this->paymentMethodsService = $paymentMethodsService;
@@ -169,14 +150,12 @@ class PaymentController
         $this->paymentStatusService = $paymentStatusService;
         $this->paymentResponseHandler = $paymentResponseHandler;
         $this->paymentResponseService = $paymentResponseService;
-        $this->orderRepository = $orderRepository;
-        $this->orderService = $orderService;
         $this->stateMachineRegistry = $stateMachineRegistry;
         $this->orderTransactionRepository = $orderTransactionRepository;
         $this->configurationService = $configurationService;
         $this->expressCheckoutService = $expressCheckoutService;
-        $this->orderTransactionStateHandler = $orderTransactionStateHandler;
-        $this->stateMachineRepo = $stateMachineRepo;
+        $this->orderAccessService = $orderAccessService;
+        $this->setPaymentOrderRoute = $setPaymentOrderRoute;
         $this->logger = $logger;
     }
 
@@ -201,6 +180,7 @@ class PaymentController
      * @Route(
      *     "/store-api/adyen/payment-details",
      *     name="store-api.action.adyen.payment-details",
+     *     defaults={"_loginRequired"=true, "_loginRequiredAllowGuest"=true},
      *     methods={"POST"}
      * )
      *
@@ -217,8 +197,35 @@ class PaymentController
         SalesChannelContext $context,
         string $formattedHandlerIdentifier = ''
     ): JsonResponse {
+        return $this->handlePaymentDetails($request, $context, $formattedHandlerIdentifier, null);
+    }
+
+    /**
+     * @param Request $request
+     * @param SalesChannelContext $context
+     * @param string $formattedHandlerIdentifier
+     * @param string|null $expressCustomerId The customer the storefront express checkout created the order for, see
+     * OrderAccessService. Only FrontendProxyController passes it, never a Store API request.
+     *
+     * @return JsonResponse
+     *
+     * @throws JsonException
+     */
+    public function handlePaymentDetails(
+        Request $request,
+        SalesChannelContext $context,
+        string $formattedHandlerIdentifier,
+        ?string $expressCustomerId
+    ): JsonResponse {
         $orderId = $request->request->get('orderId');
-        $paymentResponse = $this->paymentResponseService->getWithOrderId($orderId, $context->getContext());
+        $order = $this->orderAccessService->findOrder($orderId, $context, [], $expressCustomerId);
+        if (!$order) {
+            $message = 'Could not find a transaction';
+            $this->logger->notice($message, ['orderId' => $orderId]);
+            return new JsonResponse($message, 404);
+        }
+
+        $paymentResponse = $this->paymentResponseService->getWithOrder($order, $context->getContext());
         if (!$paymentResponse) {
             $message = 'Could not find a transaction';
             $this->logger->error($message, ['orderId' => $orderId]);
@@ -249,7 +256,7 @@ class PaymentController
         try {
             if ($newAddress || $newShipping) {
                 $this->expressCheckoutService->updateShopOrder(
-                    $orderId,
+                    $order,
                     $context,
                     $newAddress,
                     $newShipping,
@@ -311,6 +318,7 @@ class PaymentController
      * @Route(
      *     "/store-api/adyen/payment-status",
      *     name="store-api.action.adyen.payment-status",
+     *     defaults={"_loginRequired"=true, "_loginRequiredAllowGuest"=true},
      *     methods={"POST"}
      * )
      *
@@ -321,14 +329,38 @@ class PaymentController
      */
     public function getPaymentStatus(Request $request, SalesChannelContext $context): JsonResponse
     {
+        return $this->handlePaymentStatus($request, $context, null);
+    }
+
+    /**
+     * @param Request $request
+     * @param SalesChannelContext $context
+     * @param string|null $expressCustomerId The customer the storefront express checkout created the order for, see
+     * OrderAccessService. Only FrontendProxyController passes it, never a Store API request.
+     *
+     * @return JsonResponse
+     */
+    public function handlePaymentStatus(
+        Request $request,
+        SalesChannelContext $context,
+        ?string $expressCustomerId
+    ): JsonResponse {
         $orderId = $request->request->get('orderId');
         if (empty($orderId)) {
             return new JsonResponse('Order ID not provided', 400);
         }
 
+        $order = $this->orderAccessService->findOrder($orderId, $context, [], $expressCustomerId);
+        if (!$order) {
+            $this->logger->notice('Order of the payment status request is not found.', ['orderId' => $orderId]);
+
+            // The storefront sends the shopper to the return URL on a final status, as before for a missing order.
+            return new JsonResponse(['isFinal' => true], 404);
+        }
+
         try {
             return new JsonResponse(
-                $this->paymentStatusService->getWithOrderId($orderId, $context)
+                $this->paymentStatusService->getWithOrder($order, $context)
             );
         } catch (\Exception $exception) {
             $this->logger->error($exception->getMessage());
@@ -337,6 +369,10 @@ class PaymentController
     }
 
     /**
+     * Changes the payment method of an order of the shopper on the edit order page. The core route changes it, so
+     * that the core rules apply: the transaction state, the availability rule and "Allow payment change after
+     * checkout" of the payment method.
+     *
      * @OA\Post(
      *      path="/adyen/set-payment",
      *      summary="set payment for an order",
@@ -362,6 +398,7 @@ class PaymentController
      * @Route(
      *     "/store-api/adyen/set-payment",
      *     name="store-api.action.adyen.set-payment",
+     *     defaults={"_loginRequired"=true, "_loginRequiredAllowGuest"=true},
      *     methods={"POST"}
      * )
      *
@@ -369,69 +406,18 @@ class PaymentController
      * @param SalesChannelContext $context
      *
      * @return SetPaymentOrderRouteResponse
+     *
+     * @throws EntityNotFoundException When the order is not found, as the core route answers for a missing order.
      */
     public function updatePaymentMethod(Request $request, SalesChannelContext $context): SetPaymentOrderRouteResponse
     {
-        $this->setPaymentMethod(
-            $request->request->get('paymentMethodId'),
-            $request->request->get('orderId'),
-            $context
-        );
-        return new SetPaymentOrderRouteResponse();
-    }
+        $orderId = (string)$request->request->get('orderId');
 
-    private function setPaymentMethod(
-        string $paymentMethodId,
-        string $orderId,
-        SalesChannelContext $salesChannelContext
-    ): void {
-        $context = $salesChannelContext->getContext();
-        $criteria = new Criteria();
-        $criteria->addFilter(
-            new EqualsFilter('technicalName', OrderTransactionStates::STATE_MACHINE)
-        );
-
-        $initialStateId = $this->stateMachineRepo->search($criteria, $context)->first()->getInitialStateId();
-
-        /** @var OrderEntity $order */
-        $order = $this->orderRepository->getOrder($orderId, $context, ['transactions']);
-
-        if (!$order) {
-            throw new UnauthorizedHttpException('Unauthorized.');
+        // The core route needs the shopper in the context. The edit order page has one, also for a guest.
+        if ($context->getCustomer() === null || !$this->orderAccessService->findOrder($orderId, $context)) {
+            throw new EntityNotFoundException('order', $orderId);
         }
 
-        $context->scope(
-            Context::SYSTEM_SCOPE,
-            function () use ($order, $initialStateId, $orderId, $paymentMethodId, $context): void {
-                if ($order->getTransactions() !== null && $order->getTransactions()->count() >= 1) {
-                    foreach ($order->getTransactions() as $transaction) {
-                        if ($transaction->getStateMachineState()->getTechnicalName()
-                            !== OrderTransactionStates::STATE_CANCELLED) {
-                            $this->orderTransactionStateHandler->cancel(
-                                $transaction->getId(),
-                                $context
-                            );
-                        }
-                    }
-                }
-                $transactionAmount = new CalculatedPrice(
-                    $order->getPrice()->getTotalPrice(),
-                    $order->getPrice()->getTotalPrice(),
-                    $order->getPrice()->getCalculatedTaxes(),
-                    $order->getPrice()->getTaxRules()
-                );
-
-                $this->orderRepository->update($orderId, [
-                    'transactions' => [
-                        [
-                            'id' => Uuid::randomHex(),
-                            'paymentMethodId' => $paymentMethodId,
-                            'stateId' => $initialStateId,
-                            'amount' => $transactionAmount,
-                        ],
-                    ],
-                ], $context);
-            }
-        );
+        return $this->setPaymentOrderRoute->setPayment($request, $context);
     }
 }

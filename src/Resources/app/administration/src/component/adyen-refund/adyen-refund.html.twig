@@ -7,7 +7,12 @@
                 </div>
                 <div id="modalButtonContainer">
                     <sw-button
-                        :disabled="!allowRefund"
+                        v-tooltip="{
+                            message: $tc('sw-privileges.tooltip.warning'),
+                            disabled: canEditOrder,
+                            showOnDisabledElements: true
+                        }"
+                        :disabled="!allowRefund || !canEditOrder"
                         :square="false"
                         :block="false"
                         @click="openModal"
