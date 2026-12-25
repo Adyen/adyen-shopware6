@@ -33,11 +33,11 @@ use Adyen\Shopware\Handlers\PaymentResponseHandler;
 use Adyen\Shopware\Service\ConfigurationService;
 use Adyen\Shopware\Service\DonationService;
 use Adyen\Shopware\Service\ExpressCheckoutService;
+use Adyen\Shopware\Service\OrderAccessService;
 use Adyen\Shopware\Service\PaymentDetailsService;
 use Adyen\Shopware\Service\PaymentMethodsService;
 use Adyen\Shopware\Service\PaymentResponseService;
 use Adyen\Shopware\Service\PaymentStatusService;
-use Adyen\Shopware\Service\Repository\OrderRepository;
 use Adyen\Shopware\Service\Repository\OrderTransactionRepository;
 use Adyen\Shopware\Test\Common\AdyenTestCase;
 use Adyen\Shopware\Test\Common\PersonalDataTestTrait;
@@ -46,9 +46,8 @@ use Adyen\Shopware\Util\CheckoutStateDataValidator;
 use Adyen\Shopware\Util\Currency;
 use PHPUnit\Framework\MockObject\MockObject;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
-use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
 use Shopware\Core\Checkout\Order\OrderEntity;
-use Shopware\Core\Checkout\Order\SalesChannel\OrderService;
+use Shopware\Core\Checkout\Order\SalesChannel\AbstractSetPaymentOrderRoute;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\System\Currency\CurrencyEntity;
 use Shopware\Core\System\SalesChannel\SalesChannelContext;
@@ -128,7 +127,7 @@ class StoreApiControllerLogTest extends AdyenTestCase
         $transaction->setOrder($order);
 
         $orderTransactionRepository = $this->getSimpleMock(OrderTransactionRepository::class);
-        $orderTransactionRepository->method('getFirstAdyenOrderTransactionByStates')->willReturn($transaction);
+        $orderTransactionRepository->method('getFirstAdyenOrderTransactionOfOrderByStates')->willReturn($transaction);
         $configurationService = $this->getSimpleMock(ConfigurationService::class);
         $configurationService->method('getAdyenGivingDonationAmounts')->willReturn('1,5');
         $currencyUtil = $this->getSimpleMock(Currency::class);
@@ -140,6 +139,7 @@ class StoreApiControllerLogTest extends AdyenTestCase
             $this->getSimpleMock(EntityRepository::class),
             $configurationService,
             $currencyUtil,
+            $this->createOrderAccessService(),
             $this->logger
         );
 
@@ -192,7 +192,7 @@ class StoreApiControllerLogTest extends AdyenTestCase
         $paymentResponse->setOrderTransaction($orderTransaction);
 
         $paymentResponseService = $this->getSimpleMock(PaymentResponseService::class);
-        $paymentResponseService->method('getWithOrderId')->willReturn($paymentResponse);
+        $paymentResponseService->method('getWithOrder')->willReturn($paymentResponse);
 
         return new PaymentController(
             $this->getSimpleMock(PaymentMethodsService::class),
@@ -201,15 +201,21 @@ class StoreApiControllerLogTest extends AdyenTestCase
             $this->getSimpleMock(PaymentStatusService::class),
             $this->getSimpleMock(PaymentResponseHandler::class),
             $paymentResponseService,
-            $this->getSimpleMock(OrderRepository::class),
-            $this->getSimpleMock(OrderService::class),
             $this->getSimpleMock(StateMachineRegistry::class),
-            $this->getSimpleMock(EntityRepository::class),
             $this->getSimpleMock(EntityRepository::class),
             $this->getSimpleMock(ConfigurationService::class),
             $this->expressCheckoutService,
-            $this->getSimpleMock(OrderTransactionStateHandler::class),
+            $this->createOrderAccessService(),
+            $this->getSimpleMock(AbstractSetPaymentOrderRoute::class),
             $this->logger
         );
+    }
+
+    private function createOrderAccessService(): OrderAccessService
+    {
+        $orderAccessService = $this->getSimpleMock(OrderAccessService::class);
+        $orderAccessService->method('findOrder')->willReturn(new OrderEntity());
+
+        return $orderAccessService;
     }
 }

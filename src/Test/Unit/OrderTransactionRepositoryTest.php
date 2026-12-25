@@ -35,7 +35,6 @@ use Shopware\Core\Framework\DataAbstractionLayer\Search\EntitySearchResult;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsAnyFilter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Sorting\FieldSorting;
-use Shopware\Core\System\SalesChannel\SalesChannelContext;
 
 class OrderTransactionRepositoryTest extends AdyenTestCase
 {
@@ -85,25 +84,6 @@ class OrderTransactionRepositoryTest extends AdyenTestCase
         $this->assertSharedCriteria();
         self::assertSame(1, $this->criteria->getLimit());
         self::assertCount(3, $this->criteria->getFilters());
-    }
-
-    public function testFirstAdyenTransactionOfTheContextCustomer(): void
-    {
-        $context = Context::createDefaultContext();
-        $salesChannelContext = $this->getSimpleMock(SalesChannelContext::class);
-        $salesChannelContext->method('getSalesChannelId')->willReturn('sales-channel-1');
-        $salesChannelContext->method('getCustomerId')->willReturn('customer-1');
-        $salesChannelContext->method('getContext')->willReturn($context);
-
-        $this->repository->getFirstAdyenOrderTransactionByStates('order-1', self::STATES, $salesChannelContext);
-
-        $this->assertSharedCriteria();
-        self::assertSame(1, $this->criteria->getLimit());
-        self::assertSame($context, $this->context);
-        $filters = $this->getFilterValues();
-        self::assertSame('sales-channel-1', $filters['order.salesChannelId']);
-        self::assertSame('customer-1', $filters['order.orderCustomer.customerId']);
-        self::assertCount(5, $this->criteria->getFilters());
     }
 
     private function assertSharedCriteria(): void

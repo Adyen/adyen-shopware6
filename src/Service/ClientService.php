@@ -107,19 +107,33 @@ class ClientService
      */
     public function getClient($salesChannelId)
     {
+        // Checked outside the try block: in the live environment it returns no client, which callers cannot handle.
+        $liveEndpointUrlPrefix = empty($salesChannelId) ? '' : LiveEndpointUrlPrefix::normalize(
+            $this->configurationService->getLiveEndpointUrlPrefix($salesChannelId)
+        );
+        if (!empty($salesChannelId)
+            && $this->configurationService->getEnvironment($salesChannelId) === Environment::LIVE
+            && !LiveEndpointUrlPrefix::isValid($liveEndpointUrlPrefix)
+        ) {
+            $message = 'The live endpoint URL prefix is invalid: it can contain only letters, digits and hyphens. '
+                . 'Copy it from your live Customer Area > Developers > API URLs > Prefix.';
+            $this->genericLogger->error($message, ['salesChannelId' => $salesChannelId]);
+
+            throw new AdyenException($message);
+        }
+
         try {
             if (empty($salesChannelId)) {
                 throw new AdyenException('The sales channel ID has not been configured.');
             }
             $environment = $this->configurationService->getEnvironment($salesChannelId);
             $apiKey = $this->configurationService->getApiKey($salesChannelId);
-            $liveEndpointUrlPrefix = $this->configurationService->getLiveEndpointUrlPrefix($salesChannelId);
 
             $client = new Client();
             $client->setXApiKey($apiKey);
             $client->setMerchantApplication(self::MERCHANT_APPLICATION_NAME, $this->getModuleVersion());
             $client->setExternalPlatform(self::EXTERNAL_PLATFORM_NAME, $this->shopwareVersion);
-            $client->setEnvironment($environment, $liveEndpointUrlPrefix);
+            $client->setEnvironment($environment, $liveEndpointUrlPrefix !== '' ? $liveEndpointUrlPrefix : null);
 
             return $client;
         } catch (\Exception $e) {

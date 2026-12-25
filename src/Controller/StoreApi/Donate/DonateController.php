@@ -29,6 +29,7 @@ use Adyen\Shopware\Handlers\AbstractPaymentMethodHandler;
 use Adyen\Shopware\Handlers\PaymentResponseHandler;
 use Adyen\Shopware\Service\ConfigurationService;
 use Adyen\Shopware\Service\DonationService;
+use Adyen\Shopware\Service\OrderAccessService;
 use Adyen\Shopware\Service\Repository\OrderTransactionRepository;
 use Adyen\Shopware\Util\Currency;
 use Adyen\Shopware\Util\LogDataFilter;
@@ -70,6 +71,12 @@ class DonateController
      * @var Currency
      */
     private $currency;
+
+    /**
+     * @var OrderAccessService
+     */
+    private OrderAccessService $orderAccessService;
+
     /**
      * @var LoggerInterface
      */
@@ -82,6 +89,8 @@ class DonateController
      * @param OrderTransactionRepository $adyenOrderTransactionRepository
      * @param EntityRepository $orderTransactionRepository
      * @param ConfigurationService $configurationService
+     * @param Currency $currency
+     * @param OrderAccessService $orderAccessService
      * @param LoggerInterface $logger
      */
     public function __construct(
@@ -90,6 +99,7 @@ class DonateController
         EntityRepository $orderTransactionRepository,
         ConfigurationService $configurationService,
         Currency $currency,
+        OrderAccessService $orderAccessService,
         LoggerInterface $logger
     ) {
         $this->donationService = $donationService;
@@ -97,6 +107,7 @@ class DonateController
         $this->orderTransactionRepository = $orderTransactionRepository;
         $this->configurationService = $configurationService;
         $this->currency = $currency;
+        $this->orderAccessService = $orderAccessService;
         $this->logger = $logger;
     }
 
@@ -104,6 +115,7 @@ class DonateController
      * @Route(
      *     "/store-api/adyen/donate",
      *     name="store-api.action.adyen.donate",
+     *     defaults={"_loginRequired"=true, "_loginRequiredAllowGuest"=true},
      *     methods={"POST"}
      * )
      *
@@ -111,11 +123,32 @@ class DonateController
      * @param SalesChannelContext $salesChannelContext
      * @return JsonResponse
      */
-    public function donate(
+    public function donate(Request $request, SalesChannelContext $salesChannelContext): JsonResponse
+    {
+        return $this->handleDonation($request, $salesChannelContext, null);
+    }
+
+    /**
+     * @param Request $request
+     * @param SalesChannelContext $salesChannelContext
+     * @param string|null $expressCustomerId The customer the storefront express checkout created the order for, see
+     * OrderAccessService. Only FrontendProxyController passes it, never a Store API request.
+     *
+     * @return JsonResponse
+     */
+    public function handleDonation(
         Request $request,
-        SalesChannelContext $salesChannelContext
+        SalesChannelContext $salesChannelContext,
+        ?string $expressCustomerId
     ): JsonResponse {
         $orderId = $request->request->get('orderId');
+        $order = $this->orderAccessService->findOrder($orderId, $salesChannelContext, [], $expressCustomerId);
+        if (!$order) {
+            $this->logger->notice('Order of the donation request is not found.', ['orderId' => $orderId]);
+
+            return new JsonResponse('Order not found', 404);
+        }
+
         $returnUrl = $request->request->get('returnUrl');
         $stateData = $request->request->get('stateData');
         $payload = json_decode($stateData, true);
@@ -124,11 +157,18 @@ class DonateController
         $value = $payload['amount']['value'];
 
         $transaction = $this->adyenOrderTransactionRepository
-            ->getFirstAdyenOrderTransactionByStates(
-                $orderId,
-                [OrderTransactionStates::STATE_AUTHORIZED, OrderTransactionStates::STATE_IN_PROGRESS],
-                $salesChannelContext
+            ->getFirstAdyenOrderTransactionOfOrderByStates(
+                $order,
+                [OrderTransactionStates::STATE_AUTHORIZED, OrderTransactionStates::STATE_IN_PROGRESS]
             );
+        if ($transaction === null) {
+            $this->logger->notice(
+                'Order of the donation request has no authorised Adyen payment.',
+                ['orderId' => $orderId]
+            );
+
+            return new JsonResponse('Order not found', 404);
+        }
 
         $orderCurrency = $transaction->getOrder()->getCurrency()->getIsoCode();
         $donationAmounts = $this->configurationService
