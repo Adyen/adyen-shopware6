@@ -2,6 +2,7 @@
 
 namespace Adyen\Shopware\Models;
 
+use Adyen\Model\Checkout\BankAccount;
 use Adyen\Model\Checkout\ObjectSerializer;
 use Adyen\Model\Checkout\PaymentRequest as CheckoutPaymentRequest;
 
@@ -567,7 +568,9 @@ class PaymentRequest extends CheckoutPaymentRequest
             $this->openAPINullablesSetToNull[] = 'bankAccount';
         }
 
-        $this->container['bankAccount'] = $data['bankAccount'] ?? null;
+        // The state data carries bankAccount as an array, and the getter and the serializer need the model.
+        $bankAccount = $data['bankAccount'] ?? null;
+        $this->container['bankAccount'] = is_array($bankAccount) ? new BankAccount($bankAccount) : $bankAccount;
     }
 
     /**

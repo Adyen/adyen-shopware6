@@ -11,15 +11,12 @@
             <argument type="service" id="Adyen\Shopware\Service\PaymentStatusService"/>
             <argument type="service" id="Adyen\Shopware\Handlers\PaymentResponseHandler"/>
             <argument type="service" id="Adyen\Shopware\Service\PaymentResponseService"/>
-            <argument type="service" id="Adyen\Shopware\Service\Repository\OrderRepository"/>
-            <argument type="service" id="Shopware\Core\Checkout\Order\SalesChannel\OrderService"/>
             <argument type="service" id="Shopware\Core\System\StateMachine\StateMachineRegistry"/>
-            <argument type="service" id="state_machine.repository"/>
             <argument type="service" id="order_transaction.repository"/>
             <argument type="service" id="Adyen\Shopware\Service\ConfigurationService"/>
             <argument type="service" id="Adyen\Shopware\Service\ExpressCheckoutService"/>
-            <argument type="service"
-                      id="Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler"/>
+            <argument type="service" id="Adyen\Shopware\Service\OrderAccessService"/>
+            <argument type="service" id="Shopware\Core\Checkout\Order\SalesChannel\SetPaymentOrderRoute"/>
             <argument key="$logger" type="service" id="monolog.logger.adyen_generic"/>
             <tag name="controller.service_arguments"/>
         </service>
@@ -64,7 +61,6 @@
             <argument type="service" id="Adyen\Shopware\Controller\StoreApi\Donate\DonateController"/>
             <argument type="service" id="Adyen\Shopware\Controller\StoreApi\ExpressCheckout\ExpressCheckoutController"/>
             <argument type="service" id="Adyen\Shopware\Util\ShopwarePaymentTokenValidator"/>
-            <argument type="service" id="Adyen\Shopware\Service\AdyenPaymentService"/>
             <argument key="$requestStack" type="service" id="request_stack"/>
             <call method="setContainer">
                 <argument type="service" id="service_container"/>

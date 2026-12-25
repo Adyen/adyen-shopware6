@@ -36,6 +36,10 @@ use Adyen\Shopware\Handlers\KlarnaDebitRiskPaymentMethodHandler;
 use Adyen\Shopware\Handlers\KlarnaPayOverTimePaymentMethodHandler;
 use Adyen\Shopware\Service\CaptureConfigurationMigrator;
 use Adyen\Shopware\Service\ConfigurationService;
+use Adyen\Shopware\Service\WebhookHmacKeyGenerator;
+use Adyen\Client;
+use Adyen\Service\Management\WebhooksMerchantLevelApi;
+use Shopware\Core\DevOps\Environment\EnvironmentHelper;
 use Shopware\Core\Checkout\Payment\PaymentMethodEntity;
 use Shopware\Core\Framework\Plugin;
 use Shopware\Core\Framework\Context;
@@ -64,6 +68,17 @@ class AdyenPaymentShopware6 extends Plugin
 {
     public const SOFORT = 'Adyen\Shopware\Handlers\SofortPaymentMethodHandler';
     public const KLARNA_ACCOUNT = 'Adyen\Shopware\Handlers\KlarnaAccountPaymentMethodHandler';
+
+    /**
+     * First release that accepts webhooks only from the IP addresses of Adyen. Must match the version of that release.
+     */
+    private const WEBHOOK_SOURCE_CHECK_VERSION = '3.24.5';
+
+    /**
+     * Service of the administration bundle that stores admin notifications on Shopware 6.4 and 6.5. Referenced by
+     * its ID because the plugin does not require shopware/administration.
+     */
+    private const ADMIN_NOTIFICATION_SERVICE = 'Shopware\Administration\Notification\NotificationService';
 
     public function installJsAssets($shopwareVersion)
     {
@@ -249,6 +264,86 @@ class AdyenPaymentShopware6 extends Plugin
         }
 
         $this->recompileThemesBelowShopware65($updateContext);
+
+        $this->generateMissingWebhookHmacKeys($updateContext->getContext(), $currentVersion);
+    }
+
+    /**
+     * Webhooks are rejected without an HMAC key, so every update generates the missing keys it can and tells the
+     * administrator about the sales channels that still need one. Never throws: the update must not fail.
+     *
+     * @param Context $context
+     * @param string $currentVersion Version before the update.
+     *
+     * @return void
+     */
+    private function generateMissingWebhookHmacKeys(Context $context, string $currentVersion): void
+    {
+        $messages = [];
+        $status = 'success';
+
+        try {
+            $tellAboutSourceCheck = \version_compare($currentVersion, self::WEBHOOK_SOURCE_CHECK_VERSION, '<')
+                && !$this->container->get(SystemConfigService::class)->getBool(
+                    ConfigurationService::BUNDLE_NAME . '.config.disableWebhookSourceValidation'
+                );
+            if ($tellAboutSourceCheck) {
+                // Behind a proxy without trusted proxies the shop sees the IP of the proxy and rejects every webhook.
+                $messages[] = 'Adyen webhooks are now accepted only from the IP addresses of out.adyen.com. If the '
+                    . 'shop is behind a proxy, load balancer or CDN, set TRUSTED_PROXIES so that the shop sees the IP '
+                    . 'of Adyen, or disable the check in the Adyen plugin configuration and restrict webhooks to '
+                    . 'Adyen in your network instead.';
+                $status = 'info';
+            }
+        } catch (\Throwable $exception) {
+            // The help text of the setting describes the check as well.
+        }
+
+        try {
+            // Built here instead of taken from the container: it may be the container of the previous version.
+            $generator = new WebhookHmacKeyGenerator(
+                $this->container->get(SystemConfigService::class),
+                $this->container->get('sales_channel.repository'),
+                static function (string $environment, string $apiKey): WebhooksMerchantLevelApi {
+                    $client = new Client();
+                    $client->setXApiKey($apiKey);
+                    $client->setEnvironment($environment);
+                    $client->setTimeout(10);
+
+                    return new WebhooksMerchantLevelApi($client);
+                },
+                (string)EnvironmentHelper::getVariable('APP_URL', '')
+            );
+            $result = $generator->generateMissingKeys($context);
+
+            if ($result['generated'] !== []) {
+                $messages[] = 'Adyen generated the HMAC key of the webhook for: ' . implode(', ', $result['generated'])
+                    . '.';
+            }
+            if ($result['failed'] !== []) {
+                $messages[] = 'Adyen rejects webhooks without a valid HMAC key. Enter the HMAC key of your webhook '
+                    . 'in the Adyen plugin configuration. ' . implode(' ', $result['failed']);
+                $status = 'warning';
+            }
+        } catch (\Throwable $exception) {
+            // The configuration page still asks for the key, and webhooks without it are rejected and retried.
+        }
+
+        if ($messages === []) {
+            return;
+        }
+
+        try {
+            $this->container->get(self::ADMIN_NOTIFICATION_SERVICE)->createNotification([
+                'id' => Uuid::randomHex(),
+                'status' => $status,
+                'message' => implode(' ', $messages),
+                'adminOnly' => true,
+                'requiredPrivileges' => [],
+            ], $context);
+        } catch (\Throwable $exception) {
+            // The update must not fail because of the notification.
+        }
     }
 
     private function addPaymentMethod(PaymentMethods\PaymentMethodInterface $paymentMethod, Context $context): void

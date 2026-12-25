@@ -27,6 +27,7 @@ use Adyen\Model\Checkout\PaymentDetailsResponse;
 use Adyen\Model\Checkout\PaymentResponse;
 use Adyen\Shopware\Entity\PaymentResponse\PaymentResponseEntity;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
+use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
@@ -64,18 +65,28 @@ class PaymentResponseService
             ->first();
     }
 
-    public function getWithOrderId(string $orderId, Context $context): ?PaymentResponseEntity
+    /**
+     * Payment response of the newest transaction of the order. Shopper code passes an order that
+     * OrderAccessService returned.
+     *
+     * @param OrderEntity $order
+     * @param Context $context
+     *
+     * @return PaymentResponseEntity|null
+     */
+    public function getWithOrder(OrderEntity $order, Context $context): ?PaymentResponseEntity
     {
         $orderTransaction = $this->orderTransactionRepository
             ->search(
                 (new Criteria())
-                    ->addFilter((new EqualsFilter('orderId', $orderId)))
+                    ->addFilter((new EqualsFilter('orderId', $order->getId())))
                     ->addAssociation('order')
-                ->addSorting(new FieldSorting('createdAt', FieldSorting::DESCENDING)),
+                    ->addSorting(new FieldSorting('createdAt', FieldSorting::DESCENDING)),
                 $context
             )
             ->first();
-        return $this->getWithOrderTransaction($orderTransaction);
+
+        return $orderTransaction ? $this->getWithOrderTransaction($orderTransaction) : null;
     }
 
     public function getWithPspreference(string $pspreference): ?PaymentResponseEntity

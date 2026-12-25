@@ -27,7 +27,7 @@ import './adyen-payment-capture.scss';
 Component.register('adyen-payment-capture', {
     template,
 
-    inject: ['adyenService', 'systemConfigApiService'],
+    inject: ['adyenService', 'systemConfigApiService', 'acl'],
 
     mixins: [
         Mixin.getByName('notification')
@@ -59,6 +59,13 @@ Component.register('adyen-payment-capture', {
         };
     },
 
+    computed: {
+        // The capture route requires order.editor, so users without it cannot send a capture request.
+        canEditOrder() {
+            return this.acl.can('order.editor');
+        },
+    },
+
 
     methods: {
         openModal() {
@@ -70,7 +77,7 @@ Component.register('adyen-payment-capture', {
         },
 
         onSubmitCapture() {
-            if(this.isLoading === true) {
+            if(this.isLoading === true || !this.canEditOrder) {
                 return;
             }
             

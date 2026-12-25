@@ -24,12 +24,8 @@
 
 namespace Adyen\Shopware\Controller\StoreApi\Notification;
 
-use Adyen\Shopware\Exception\AuthenticationException;
 use Adyen\Shopware\Exception\ValidationException;
 use Adyen\Shopware\Service\NotificationReceiverService;
-use Adyen\Webhook\Exception\HMACKeyValidationException;
-use Adyen\Webhook\Exception\InvalidDataException;
-use Adyen\Webhook\Exception\MerchantAccountCodeException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Annotation\Route;
@@ -67,12 +63,7 @@ class NotificationController
      * @param string $salesChannelId
      * @param Request $request
      * @return JsonResponse
-     * @throws AuthenticationException
-     * @throws HMACKeyValidationException
-     * @throws InvalidDataException
-     * @throws MerchantAccountCodeException
      * @throws ValidationException
-     * @throws \Adyen\Webhook\Exception\AuthenticationException
      */
     public function processNotification(
         string  $salesChannelId,
