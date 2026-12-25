@@ -47,7 +47,8 @@
             <name>liveEndpointUrlPrefix</name>
             <label>Live endpoint URL prefix</label>
             <helpText>
-                The URL prefix [random]-[company name] from your Adyen live Customer Area &gt; Account &gt; API URLs.
+                The URL prefix [random]-[company name] from your Adyen live Customer Area &gt; Developers &gt; API URLs &gt; Prefix,
+                for example 1797a841fbb37ca7-AdyenDemo. Only letters, digits and hyphens are valid.
                 For a test environment, this field can be empty.
             </helpText>
         </input-field>
@@ -100,20 +101,26 @@
             <name>hmacTest</name>
             <label>HMAC Key for test</label>
             <helpText>
-                This is used to authenticate your endpoints.
-                If you want to test the webhook notifications then get your test HMAC Key from your test Adyen Customer Area &gt; Account &gt; Webhooks &gt; Edit or Add.
+                Required in the test environment. Webhooks without a valid HMAC signature are rejected.
+                Generate the key in your test Adyen Customer Area &gt; Developers &gt; Webhooks &gt; your webhook &gt; Security.
                 See https://docs.adyen.com/plugins/shopware-6#set-up-notifications.
-                For testing the plugin without notifications, this field can be empty.
             </helpText>
         </input-field>
         <input-field type="password">
             <name>hmacLive</name>
             <label>HMAC Key for live</label>
             <helpText>
-                This is used to authenticate your endpoints.
-                Fill in your live HMAC Key from your live Adyen Customer Area &gt; Account &gt; Webhooks &gt; Edit or Add.
+                Required in the live environment. Webhooks without a valid HMAC signature are rejected.
+                Generate the key in your live Adyen Customer Area &gt; Developers &gt; Webhooks &gt; your webhook &gt; Security.
                 See https://docs.adyen.com/plugins/shopware-6#set-up-notifications.
-                For testing the plugin without notifications, this field can be empty.
+            </helpText>
+        </input-field>
+        <input-field type="bool">
+            <name>disableWebhookSourceValidation</name>
+            <label>Disable webhook source IP validation</label>
+            <helpText>
+                By default, webhooks are accepted only from the IP addresses of out.adyen.com.
+                Disable this check only if your shop cannot see the IP address of Adyen, for example behind a proxy without trusted proxies configured, and restrict webhooks to Adyen in your network or firewall instead.
             </helpText>
         </input-field>
     </card>

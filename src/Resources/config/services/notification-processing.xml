@@ -4,11 +4,19 @@
            xsi:schemaLocation="http://symfony.com/schema/dic/services
         https://symfony.com/schema/dic/services/services-1.0.xsd">
     <services>
+        <service id="Adyen\Shopware\Service\WebhookHmacSignatureValidator"/>
+        <service id="Adyen\Shopware\Service\AdyenWebhookHostResolver"/>
+        <service id="Adyen\Shopware\Service\WebhookSourceValidator">
+            <argument type="service" id="cache.object"/>
+            <argument type="service" id="Adyen\Shopware\Service\AdyenWebhookHostResolver"/>
+        </service>
         <service id="Adyen\Shopware\Service\NotificationReceiverService">
             <argument type="service" id="Adyen\Shopware\Service\ConfigurationService"/>
             <argument type="service" id="Adyen\Shopware\Service\NotificationService"/>
             <argument type="service" id="Adyen\Webhook\Receiver\NotificationReceiver"/>
             <argument type="service" id="sales_channel.repository"/>
+            <argument type="service" id="Adyen\Shopware\Service\WebhookHmacSignatureValidator"/>
+            <argument type="service" id="Adyen\Shopware\Service\WebhookSourceValidator"/>
             <argument key="$logger" type="service" id="monolog.logger.adyen_notification"/>
             <tag name="controller.service_arguments"/>
         </service>
