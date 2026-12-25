@@ -25,11 +25,7 @@
 namespace Adyen\Shopware\Storefront\Controller;
 
 use Adyen\Shopware\Controller\StoreApi\Notification\NotificationController;
-use Adyen\Shopware\Exception\AuthenticationException;
 use Adyen\Shopware\Exception\ValidationException;
-use Adyen\Webhook\Exception\HMACKeyValidationException;
-use Adyen\Webhook\Exception\InvalidDataException;
-use Adyen\Webhook\Exception\MerchantAccountCodeException;
 use Shopware\Storefront\Controller\StorefrontController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -52,12 +48,7 @@ class NotificationReceiverController extends StorefrontController
     }
 
     /**
-     * @throws AuthenticationException
-     * @throws InvalidDataException
      * @throws ValidationException
-     * @throws MerchantAccountCodeException
-     * @throws HMACKeyValidationException
-     * @throws \Adyen\Webhook\Exception\AuthenticationException
      */
     #[Route(
         '/adyen/notification',

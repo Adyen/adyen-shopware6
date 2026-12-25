@@ -63,6 +63,12 @@ class PaymentRequestStateDataTest extends AdyenTestCase
             'profileReference' => 'other-risk-profile',
         ],
         'installments' => ['value' => 3],
+        'bankAccount' => [
+            'iban' => 'DE87123456781234567890',
+            'ownerName' => 'A. Schneider',
+            'countryCode' => 'DE',
+            'bankName' => 'injected bank',
+        ],
         'socialSecurityNumber' => '0123456789',
         'conversionId' => 'conversion-id',
         'fraudOffset' => -1000,
@@ -102,6 +108,16 @@ class PaymentRequestStateDataTest extends AdyenTestCase
         $this->assertSame(['value' => 3], $request->getInstallments());
         $this->assertSame('0123456789', $request->getSocialSecurityNumber());
         $this->assertSame('conversion-id', $request->getConversionId());
+    }
+
+    public function testBankAccountOfRatepayDirectDebitReachesTheRequest(): void
+    {
+        $expected = ['iban' => 'DE87123456781234567890', 'ownerName' => 'A. Schneider', 'countryCode' => 'DE'];
+
+        foreach ([$this->buildOrderRequest(), $this->buildCartRequest()] as $request) {
+            $body = json_decode(json_encode($request), true);
+            $this->assertEquals($expected, $body['bankAccount']);
+        }
     }
 
     private function assertNoMerchantFieldsFromStateData(IntegrationPaymentRequest $request): void

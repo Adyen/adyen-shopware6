@@ -34,6 +34,7 @@ use Adyen\Shopware\Service\AdyenPaymentService;
 use Adyen\Shopware\Service\CaptureConfigurationService;
 use Adyen\Shopware\Service\CaptureService;
 use Adyen\Shopware\Service\ConfigurationService;
+use Adyen\Shopware\Service\LiveEndpointUrlPrefix;
 use Adyen\Shopware\Service\NotificationService;
 use Adyen\Shopware\Service\RefundService;
 use Adyen\Shopware\Service\Repository\AdyenPaymentCaptureRepository;
@@ -217,17 +218,21 @@ class AdminController
     public function check(RequestDataBag $dataBag): JsonResponse
     {
         try {
-            $client = new Client();
             $environment = $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.environment') ?
                 'live' :
                 'test';
+            $liveEndpointUrlPrefix = LiveEndpointUrlPrefix::normalize(
+                $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.liveEndpointUrlPrefix')
+            );
+            if ($environment === 'live' && !LiveEndpointUrlPrefix::isValid($liveEndpointUrlPrefix)) {
+                return new JsonResponse(['success' => false, 'message' => 'adyen.liveEndpointUrlPrefix.invalidError']);
+            }
+
+            $client = new Client();
             $client->setXApiKey(
                 $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.apiKey' . ucfirst($environment))
             );
-            $client->setEnvironment(
-                $environment,
-                $dataBag->get(ConfigurationService::BUNDLE_NAME . '.config.liveEndpointUrlPrefix')
-            );
+            $client->setEnvironment($environment, $liveEndpointUrlPrefix !== '' ? $liveEndpointUrlPrefix : null);
             $service = new Checkout($client);
 
             $params = [

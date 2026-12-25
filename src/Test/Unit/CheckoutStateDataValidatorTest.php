@@ -56,6 +56,49 @@ class CheckoutStateDataValidatorTest extends TestCase
         $this->assertSame(['riskData' => ['clientData' => 'client-data']], $validated);
     }
 
+    public function testBankAccountKeepsOnlyTheFieldsOfTheRatepayComponent(): void
+    {
+        $validated = (new CheckoutStateDataValidator())->getValidatedAdditionalData([
+            'bankAccount' => [
+                'iban' => 'DE87123456781234567890',
+                'ownerName' => 'A. Schneider',
+                'countryCode' => 'DE',
+                'bankName' => 'injected bank',
+            ],
+        ]);
+
+        $this->assertSame(
+            [
+                'bankAccount' => [
+                    'iban' => 'DE87123456781234567890',
+                    'ownerName' => 'A. Schneider',
+                    'countryCode' => 'DE',
+                ],
+            ],
+            $validated
+        );
+    }
+
+    public function testNestedValuesThatAreNotTextAreRemoved(): void
+    {
+        $validated = (new CheckoutStateDataValidator())->getValidatedAdditionalData([
+            'bankAccount' => ['iban' => ['nested' => 'value'], 'ownerName' => 123, 'countryCode' => 'DE'],
+            'riskData' => ['clientData' => ['nested' => 'value']],
+        ]);
+
+        self::assertSame(['bankAccount' => ['countryCode' => 'DE']], $validated);
+    }
+
+    public function testBankAccountThatIsNotAnArrayIsRemoved(): void
+    {
+        $validated = (new CheckoutStateDataValidator())->getValidatedAdditionalData([
+            'paymentMethod' => ['type' => 'ratepay_directdebit'],
+            'bankAccount' => 'DE87123456781234567890',
+        ]);
+
+        $this->assertSame(['paymentMethod' => ['type' => 'ratepay_directdebit']], $validated);
+    }
+
     #[DataProvider('riskDataWithoutClientData')]
     public function testRiskDataWithoutClientDataIsRemoved($riskData): void
     {

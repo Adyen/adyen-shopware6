@@ -22,7 +22,8 @@ class CheckoutStateDataValidator
         'paymentData',
         'details',
         'origin',
-        'billieData'
+        'billieData',
+        'bankAccount'
     ];
 
     /**
@@ -31,6 +32,15 @@ class CheckoutStateDataValidator
      */
     protected array $riskDataKeys = [
         'clientData'
+    ];
+
+    /**
+     * Keys of bankAccount that the Ratepay Direct Debit component sends.
+     */
+    protected array $bankAccountKeys = [
+        'iban',
+        'ownerName',
+        'countryCode'
     ];
 
     /**
@@ -45,16 +55,29 @@ class CheckoutStateDataValidator
             $stateData = DataArrayValidator::getArrayOnlyWithApprovedKeys($stateData, $this->stateDataRootKeys);
         }
 
-        if (isset($stateData['riskData'])) {
-            $riskData = is_array($stateData['riskData']) ?
-                DataArrayValidator::getArrayOnlyWithApprovedKeys($stateData['riskData'], $this->riskDataKeys) :
-                [];
+        $stateData = $this->keepApprovedNestedKeys($stateData, 'riskData', $this->riskDataKeys);
 
-            if (empty($riskData)) {
-                unset($stateData['riskData']);
-            } else {
-                $stateData['riskData'] = $riskData;
-            }
+        return $this->keepApprovedNestedKeys($stateData, 'bankAccount', $this->bankAccountKeys);
+    }
+
+    private function keepApprovedNestedKeys(array $stateData, string $rootKey, array $approvedKeys): array
+    {
+        if (!isset($stateData[$rootKey])) {
+            return $stateData;
+        }
+
+        // The approved nested values are text; anything else could only make Adyen reject the request.
+        $nested = is_array($stateData[$rootKey]) ?
+            array_filter(
+                DataArrayValidator::getArrayOnlyWithApprovedKeys($stateData[$rootKey], $approvedKeys),
+                'is_string'
+            ) :
+            [];
+
+        if (empty($nested)) {
+            unset($stateData[$rootKey]);
+        } else {
+            $stateData[$rootKey] = $nested;
         }
 
         return $stateData;

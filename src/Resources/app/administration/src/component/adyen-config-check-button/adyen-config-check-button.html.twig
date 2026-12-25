@@ -1,6 +1,6 @@
 <div>
     <sw-button-process
-            :disabled="isLoading"
+            :disabled="isLoading || !canCheck"
             :isLoading="isLoading"
             :processSuccess="isSaveSuccessful"
             @process-finish="saveFinish"
