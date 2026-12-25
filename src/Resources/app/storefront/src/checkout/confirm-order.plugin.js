@@ -395,7 +395,20 @@ export default class ConfirmOrderPlugin extends Plugin {
             if (responseObject.success) {
                 this.afterCreateOrder(extraParams, actions,
                     JSON.stringify({id: adyenCheckoutOptions.orderId}));
+                return;
             }
+
+            if (actions.reject) {
+                actions.reject({});
+            }
+            // The shop refused the change. When the payment state changed meanwhile, for example to authorised
+            // by a webhook, the finish page shows the order state instead of a payment failure.
+            const targetUrl = responseObject.errorCode === 'CHECKOUT__ORDER_PAYMENT_METHOD_NOT_CHANGEABLE'
+                ? adyenCheckoutOptions.paymentFinishUrl
+                : adyenCheckoutOptions.paymentErrorUrl;
+            const redirectUrl = new URL(location.origin + targetUrl);
+            redirectUrl.searchParams.set('orderId', adyenCheckoutOptions.orderId);
+            location.href = redirectUrl.toString();
         } catch (error) {
             ElementLoadingIndicatorUtil.remove(document.body);
             console.log(error);
