@@ -18,7 +18,8 @@ test.describe.parallel("Payment via Oney", () => {
         await doPrePaymentChecks(page);
     });
 
-    test("should succeed", async ({ page }) => {
+    // Skipped because Adyen TEST returns HTTP 500 (errorCode 903) for Oney payments. Enable it when Oney works again.
+    test.skip("should succeed", async ({ page }) => {
         await payViaOney(page);
     });
 });
