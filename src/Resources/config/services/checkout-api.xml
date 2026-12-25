@@ -18,6 +18,9 @@
             <argument type="service" key="$orderTransactionRepository" id="order_transaction.repository"/>
         </service>
         <service id="Adyen\Shopware\Service\PaymentStatusService" autowire="true"/>
+        <service id="Adyen\Shopware\Service\OrderAccessService">
+            <argument type="service" id="order.repository"/>
+        </service>
         <service id="Adyen\Shopware\Service\ClientService" autowire="true">
             <argument type="service" key="$pluginRepository" id="plugin.repository"/>
             <argument type="service" key="$genericLogger" id="monolog.logger.adyen_generic"/>

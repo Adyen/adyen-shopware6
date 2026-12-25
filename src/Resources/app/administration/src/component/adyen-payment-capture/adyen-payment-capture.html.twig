@@ -7,7 +7,12 @@
                 </div>
                 <div id="modalButtonContainer">
                     <sw-button
-                        :disabled="!allowCapture"
+                        v-tooltip="{
+                            message: $tc('sw-privileges.tooltip.warning'),
+                            disabled: canEditOrder,
+                            showOnDisabledElements: true
+                        }"
+                        :disabled="!allowCapture || !canEditOrder"
                         :square="false"
                         :block="false"
                         @click="openModal"
