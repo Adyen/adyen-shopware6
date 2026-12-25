@@ -1,7 +1,7 @@
 <template>
     <sw-button-process
             v-bind="filteredAttrs"
-            :disabled="isLoading"
+            :disabled="isLoading || !canCheck"
             :isLoading="isLoading"
             :processSuccess="isSaveSuccessful"
             @process-finish="saveFinish"

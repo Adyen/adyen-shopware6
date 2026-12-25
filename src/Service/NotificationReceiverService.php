@@ -24,11 +24,9 @@
 
 namespace Adyen\Shopware\Service;
 
-use Adyen\Webhook\Exception\HMACKeyValidationException;
-use Adyen\Webhook\Exception\InvalidDataException;
+use Adyen\Webhook\Exception\AuthenticationException;
 use Adyen\Webhook\Exception\MerchantAccountCodeException;
 use Adyen\Webhook\Receiver\NotificationReceiver;
-use Adyen\Shopware\Exception\AuthenticationException;
 use Adyen\Shopware\Exception\ValidationException;
 use Adyen\Shopware\Util\LogDataFilter;
 use Psr\Log\LoggerInterface;
@@ -63,6 +61,16 @@ class NotificationReceiverService
     private EntityRepository $salesChannelRepository;
 
     /**
+     * @var WebhookHmacSignatureValidator
+     */
+    private WebhookHmacSignatureValidator $hmacSignatureValidator;
+
+    /**
+     * @var WebhookSourceValidator
+     */
+    private WebhookSourceValidator $sourceValidator;
+
+    /**
      * @var LoggerInterface
      */
     private LoggerInterface $logger;
@@ -74,6 +82,8 @@ class NotificationReceiverService
      * @param NotificationService $notificationService
      * @param NotificationReceiver $notificationReceiver
      * @param EntityRepository $salesChannelRepository
+     * @param WebhookHmacSignatureValidator $hmacSignatureValidator
+     * @param WebhookSourceValidator $sourceValidator
      * @param LoggerInterface $logger
      */
     public function __construct(
@@ -81,12 +91,16 @@ class NotificationReceiverService
         NotificationService $notificationService,
         NotificationReceiver $notificationReceiver,
         EntityRepository $salesChannelRepository,
+        WebhookHmacSignatureValidator $hmacSignatureValidator,
+        WebhookSourceValidator $sourceValidator,
         LoggerInterface $logger
     ) {
         $this->configurationService = $configurationService;
         $this->notificationService = $notificationService;
         $this->notificationReceiver = $notificationReceiver;
         $this->salesChannelRepository = $salesChannelRepository;
+        $this->hmacSignatureValidator = $hmacSignatureValidator;
+        $this->sourceValidator = $sourceValidator;
         $this->logger = $logger;
     }
 
@@ -95,12 +109,7 @@ class NotificationReceiverService
      * @param string $salesChannelId
      *
      * @return JsonResponse
-     * @throws AuthenticationException
-     * @throws HMACKeyValidationException
-     * @throws InvalidDataException
-     * @throws MerchantAccountCodeException
      * @throws ValidationException
-     * @throws \Adyen\Webhook\Exception\AuthenticationException
      */
     public function process(Request $requestObject, string $salesChannelId): JsonResponse
     {
@@ -115,23 +124,43 @@ class NotificationReceiverService
         }
 
         // Checks if notification is empty
-        if (empty($request) || empty($request['notificationItems'][0])) {
+        if (empty($request) || !is_array($request['notificationItems'] ?? null)
+            || empty($request['notificationItems'][0])) {
             $message = 'Notification is empty';
             $this->logger->critical($message);
             return new JsonResponse(['success' => false, 'message' => $message]);
         }
 
-        // First item in the notification
-        $firstNotificationItem = $request['notificationItems'][0]['NotificationRequestItem'];
+        // A webhook changes the payment state of orders, so it is processed only when it comes from Adyen.
+        $clientIp = $requestObject->getClientIp();
+        if ($this->configurationService->isWebhookSourceValidationEnabled($salesChannelId)
+            && !$this->sourceValidator->isAdyenAddress($clientIp)) {
+            return $this->rejectWebhook('The webhook does not come from an address of Adyen.', $clientIp);
+        }
 
-        // Authorize notification
-        if (!$this->notificationReceiver->isAuthenticated(
+        // First item in the notification
+        $firstNotificationItem = $request['notificationItems'][0]['NotificationRequestItem'] ?? null;
+        if (!is_array($firstNotificationItem) || !$this->isAuthenticated(
             $firstNotificationItem,
-            $this->configurationService->getMerchantAccount($salesChannelId),
-            $notificationUsername,
-            $notificationPassword
+            $salesChannelId,
+            (string)$notificationUsername,
+            (string)$notificationPassword
         )) {
-            throw new AuthenticationException();
+            return $this->rejectWebhook('The basic authentication of the webhook failed.', $clientIp);
+        }
+
+        // Without an HMAC key a guessed password would be enough to forge a payment, so every webhook is rejected.
+        $hmacKey = $this->configurationService->getHmacKey($salesChannelId);
+        if (!$this->hmacSignatureValidator->isValidKey($hmacKey)) {
+            return $this->rejectWebhook('The HMAC key for webhooks is not configured.', $clientIp);
+        }
+
+        // Every item is verified before any of them is saved.
+        foreach ($request['notificationItems'] as $notificationItem) {
+            $item = $notificationItem['NotificationRequestItem'] ?? null;
+            if (!is_array($item) || !$this->hmacSignatureValidator->isValid($item, $hmacKey)) {
+                return $this->rejectWebhook('The HMAC signature of the webhook is not valid.', $clientIp);
+            }
         }
 
         $acceptedMessage = '[accepted]';
@@ -160,6 +189,49 @@ class NotificationReceiverService
     }
 
     /**
+     * @param array $notificationItem
+     * @param string $salesChannelId
+     * @param string $username
+     * @param string $password
+     *
+     * @return bool
+     */
+    private function isAuthenticated(
+        array $notificationItem,
+        string $salesChannelId,
+        string $username,
+        string $password
+    ): bool {
+        try {
+            return $this->notificationReceiver->isAuthenticated(
+                $notificationItem,
+                $this->configurationService->getMerchantAccount($salesChannelId),
+                $username,
+                $password
+            );
+        } catch (AuthenticationException|MerchantAccountCodeException) {
+            // Thrown for a test webhook of the Customer Area instead of returning false.
+            return false;
+        }
+    }
+
+    /**
+     * Adyen keeps a webhook that is not accepted in its retry queue, so it is delivered again once the
+     * configuration is fixed.
+     *
+     * @param string $reason
+     * @param string|null $clientIp
+     *
+     * @return JsonResponse
+     */
+    private function rejectWebhook(string $reason, ?string $clientIp): JsonResponse
+    {
+        $this->logger->warning($reason, ['clientIp' => $clientIp]);
+
+        return new JsonResponse(['success' => false, 'message' => 'Unauthorized'], 401);
+    }
+
+    /**
      * Returns sales channel by id if it is active
      *
      * @param string $salesChannelId
@@ -181,19 +253,9 @@ class NotificationReceiverService
      * @param $salesChannelId
      *
      * @return bool
-     *
-     * @throws HMACKeyValidationException
-     * @throws InvalidDataException
      */
     private function processNotificationItem($notificationItem, $salesChannelId): bool
     {
-        $hmacKey = $this->configurationService->getHmacKey($salesChannelId);
-
-        // validate the notification if HMAC key is configured.
-        if (!empty($hmacKey) && !$this->notificationReceiver->validateHmac($notificationItem, $hmacKey)) {
-            return false;
-        }
-
         $this->logger->info('Notification item received.', LogDataFilter::filterPayload($notificationItem));
 
         if (empty($notificationItem['merchantReference'])) {

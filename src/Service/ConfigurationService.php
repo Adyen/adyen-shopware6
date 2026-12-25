@@ -236,6 +236,21 @@ class ConfigurationService
     }
 
     /**
+     * The merchant can disable the check, for example when the network checks the sender of webhooks.
+     *
+     * @param string $salesChannelId
+     *
+     * @return bool
+     */
+    public function isWebhookSourceValidationEnabled(string $salesChannelId): bool
+    {
+        return !$this->systemConfigService->getBool(
+            self::BUNDLE_NAME . '.config.disableWebhookSourceValidation',
+            $salesChannelId
+        );
+    }
+
+    /**
      * Returns HMAC Key based on the configured environment
      *
      * @param string $salesChannelId
