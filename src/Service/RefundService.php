@@ -28,6 +28,7 @@ use Adyen\Client;
 use Adyen\Shopware\Entity\AdyenPayment\AdyenPaymentEntity;
 use Adyen\Model\Checkout\Amount;
 use Adyen\Model\Checkout\PaymentRefundRequest;
+use Adyen\Model\Checkout\PaymentRefundResponse;
 use Adyen\Service\Checkout\ModificationsApi;
 use Adyen\Shopware\Entity\Notification\NotificationEntity;
 use Adyen\Shopware\Entity\Refund\RefundEntity;
@@ -263,34 +264,7 @@ class RefundService
                 try {
                     /** @var PaymentRefundRequest $request */
                     $request = $refundRequest['requestObject'];
-
-                    $this->clientService->logRequest(
-                        $request->toArray(),
-                        Client::API_CHECKOUT_VERSION,
-                        sprintf("/payments/%s/refunds", $refundRequest['pspReference']),
-                        $order->getSalesChannelId()
-                    );
-
-                    $modification = new ModificationsApi(
-                        $this->clientService->getClient($order->getSalesChannelId())
-                    );
-
-                    $response = $modification->refundCapturedPayment(
-                        $refundRequest['pspReference'],
-                        $request,
-                        $refundRequest['requestOptions']
-                    );
-
-                    $this->clientService->logResponse(
-                        $response->toArray(),
-                        $order->getSalesChannelId()
-                    );
-
-                    // If response does not contain pspReference
-                    if (is_null($response->getPspReference())) {
-                        $message = sprintf('Invalid response for refund on order %s', $order->getOrderNumber());
-                        throw new AdyenException($message);
-                    }
+                    $response = $this->sendRefundRequest($order, $refundRequest);
 
                     $orderTransaction = $this->getAdyenOrderTransactionForRefund(
                         $order,
@@ -300,6 +274,25 @@ class RefundService
                         $orderTransaction->getId(),
                         $response->getPspReference()
                     );
+
+                    // Adyen answers a known idempotency key with its first response. If that refund has failed, request
+                    // it again with a key derived from it, so that repeating the retry does not refund twice.
+                    $isSplit = count($refundRequests) > 1;
+                    $failedPspReference = null;
+                    while (!$isSplit && $this->isRetryAllowed($order, $adyenRefund, $failedPspReference)) {
+                        $failedPspReference = $adyenRefund->getPspReference();
+                        $refundRequest['requestOptions']['idempotencyKey'] = $this->idempotencyHelper
+                            ->createKeyFromRequest(
+                                $refundRequest['requestOptions'],
+                                ['failedPspReference' => $failedPspReference]
+                            );
+
+                        $response = $this->sendRefundRequest($order, $refundRequest);
+                        $adyenRefund = $this->adyenRefundRepository->getRefundForOrderByPspReference(
+                            $orderTransaction->getId(),
+                            $response->getPspReference()
+                        );
+                    }
 
                     if (is_null($adyenRefund)) {
                         $this->insertAdyenRefund(
@@ -321,6 +314,72 @@ class RefundService
             $this->logger->error($message);
             throw new AdyenException($message);
         }
+    }
+
+    /**
+     * @param OrderEntity $order
+     * @param array $refundRequest Refund request created by getRefundRequest()
+     *
+     * @return PaymentRefundResponse
+     *
+     * @throws AdyenException
+     */
+    private function sendRefundRequest(OrderEntity $order, array $refundRequest): PaymentRefundResponse
+    {
+        $salesChannelId = $order->getSalesChannelId();
+
+        $this->clientService->logRequest(
+            $refundRequest['requestObject']->toArray(),
+            Client::API_CHECKOUT_VERSION,
+            sprintf("/payments/%s/refunds", $refundRequest['pspReference']),
+            $salesChannelId
+        );
+
+        $modification = new ModificationsApi($this->clientService->getClient($salesChannelId));
+        $response = $modification->refundCapturedPayment(
+            $refundRequest['pspReference'],
+            $refundRequest['requestObject'],
+            $refundRequest['requestOptions']
+        );
+
+        $this->clientService->logResponse($response->toArray(), $salesChannelId);
+
+        // If response does not contain pspReference
+        if (is_null($response->getPspReference())) {
+            $message = sprintf('Invalid response for refund on order %s', $order->getOrderNumber());
+            throw new AdyenException($message);
+        }
+
+        return $response;
+    }
+
+    /**
+     * A failed refund stays as it is while the result of another refund of the same amount is not known yet
+     *
+     * @param OrderEntity $order
+     * @param RefundEntity|null $refund Refund returned by Adyen
+     * @param string|null $failedPspReference Failed refund that was requested again last
+     *
+     * @return bool
+     */
+    private function isRetryAllowed(OrderEntity $order, ?RefundEntity $refund, ?string $failedPspReference): bool
+    {
+        if ($refund?->getStatus() !== RefundEntity::STATUS_FAILED
+            || $refund->getPspReference() === $failedPspReference
+        ) {
+            return false;
+        }
+
+        /** @var RefundEntity $orderRefund */
+        foreach ($this->adyenRefundRepository->getRefundsByOrderId($order->getId()) as $orderRefund) {
+            if ($orderRefund->getStatus() === RefundEntity::STATUS_PENDING_WEBHOOK
+                && $orderRefund->getAmount() === $refund->getAmount()
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
