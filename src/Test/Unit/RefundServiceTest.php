@@ -24,6 +24,10 @@
 
 namespace Adyen\Shopware\Test\Unit;
 
+use Adyen\Client;
+use Adyen\Config;
+use Adyen\Environment;
+use Adyen\HttpClient\ClientInterface;
 use Adyen\Model\Checkout\ApplicationInfo;
 use Adyen\Model\Checkout\CommonField;
 use Adyen\Model\Checkout\PaymentRefundRequest;
@@ -46,8 +50,11 @@ use Monolog\Logger;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStates;
+use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityCollection;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
+use Shopware\Core\Framework\DataAbstractionLayer\Event\EntityWrittenContainerEvent;
+use Shopware\Core\System\Currency\CurrencyEntity;
 
 class RefundServiceTest extends AdyenTestCase
 {
@@ -383,6 +390,182 @@ class RefundServiceTest extends AdyenTestCase
             ]),
             $refundRequest['requestOptions']['idempotencyKey']
         );
+    }
+
+    /**
+     * @dataProvider refundStrategyProvider
+     */
+    public function testRefundIsRequestedAgainAfterEachFailedRefund(string $refundStrategy): void
+    {
+        $refunds = new EntityCollection();
+        $answers = [];
+        $refundService = $this->createRefundServiceWithIdempotentAdyen($refunds, $answers, [10000], $refundStrategy);
+        $order = $this->createRefundableOrder();
+
+        for ($requestedRefunds = 1; $requestedRefunds <= 3; $requestedRefunds++) {
+            $refundService->refund($order, 20.00);
+            // The same refund is submitted twice
+            $refundService->refund($order, 20.00);
+            // The answer from Adyen was not stored and the refund is submitted again
+            $refunds->remove($refunds->last()->getPspReference());
+            $refundService->refund($order, 20.00);
+
+            $this->assertCount($requestedRefunds, $answers);
+            $this->assertCount($requestedRefunds, $refunds);
+
+            $refunds->last()->setStatus(RefundEntity::STATUS_FAILED);
+        }
+    }
+
+    public static function refundStrategyProvider(): array
+    {
+        return [
+            'first payment first' => [RefundService::REFUND_STRATEGY_FIRST_PAYMENT_FIRST],
+            'last payment first' => [RefundService::REFUND_STRATEGY_LAST_PAYMENT_FIRST],
+            'ratio' => [RefundService::REFUND_STRATEGY_RATIO],
+        ];
+    }
+
+    public function testFailedRefundIsNotRequestedAgainWhileRefundOfSameAmountIsPending(): void
+    {
+        $refunds = new EntityCollection();
+        $answers = [];
+        $refundService = $this->createRefundServiceWithIdempotentAdyen($refunds, $answers, [10000]);
+        $order = $this->createRefundableOrder();
+
+        $refundService->refund($order, 20.00);
+        $refunds->last()->setStatus(RefundEntity::STATUS_FAILED);
+        $refunds->add($this->createStoredRefund('OTHER_REFUND', 2000, RefundEntity::STATUS_PENDING_WEBHOOK));
+        $refundService->refund($order, 20.00);
+
+        $this->assertCount(1, $answers);
+    }
+
+    public function testFailedPartOfRefundOverSeveralPaymentsIsNotRequestedAgain(): void
+    {
+        $refunds = new EntityCollection();
+        $answers = [];
+        $refundService = $this->createRefundServiceWithIdempotentAdyen($refunds, $answers, [1500, 8500]);
+        $order = $this->createRefundableOrder();
+
+        $refundService->refund($order, 20.00);
+        $refunds->first()->setStatus(RefundEntity::STATUS_FAILED);
+        $refundService->refund($order, 20.00);
+
+        $this->assertCount(2, $answers);
+    }
+
+    public function testFirstRefundRequestKeepsIdempotencyKeyOfPreviousVersions(): void
+    {
+        $refunds = new EntityCollection();
+        $answers = [];
+        $this->createRefundServiceWithIdempotentAdyen($refunds, $answers, [10000])
+            ->refund($this->createRefundableOrder(), 20.00);
+
+        $this->assertSame([
+            (new Idempotency())->createKeyFromRequest([
+                'amount' => ['currency' => 'EUR', 'value' => 2000],
+                'merchantAccount' => 'TestMerchant',
+                'reference' => '10001',
+            ], ['totalRefunded' => 0, 'originalPspReference' => 'PAYMENT_1'])
+        ], array_keys($answers));
+    }
+
+    private function createRefundableOrder(): OrderEntity
+    {
+        $currency = new CurrencyEntity();
+        $currency->setIsoCode('EUR');
+        $order = $this->createThrowAwayOrder('1', 100.00);
+        $order->setSalesChannelId('sales-channel-1');
+        $order->setCurrency($currency);
+
+        return $order;
+    }
+
+    private function createStoredRefund(string $pspReference, int $amount, string $status): RefundEntity
+    {
+        $refund = $this->createThrowAwayRefund($pspReference, $amount, $status);
+        $refund->setPspReference($pspReference);
+
+        return $refund;
+    }
+
+    /**
+     * Like Adyen, answers a known idempotency key with the refund that was created for it
+     *
+     * @param EntityCollection $refunds Stored refunds, new refunds are added
+     * @param array $answers PSP references of the refunds created at Adyen by idempotency key
+     * @param int[] $paymentAmounts
+     * @param string $refundStrategy
+     *
+     * @return RefundService
+     */
+    private function createRefundServiceWithIdempotentAdyen(
+        EntityCollection $refunds,
+        array &$answers,
+        array $paymentAmounts,
+        string $refundStrategy = RefundService::REFUND_STRATEGY_FIRST_PAYMENT_FIRST
+    ): RefundService {
+        $adyenPayments = [];
+        foreach ($paymentAmounts as $index => $paymentAmount) {
+            $adyenPayment = new AdyenPaymentEntity();
+            $adyenPayment->setPspreference('PAYMENT_' . ($index + 1));
+            $adyenPayment->setMerchantReference('10001');
+            $adyenPayment->setAmountValue($paymentAmount);
+            $adyenPayment->setTotalRefunded(0);
+            $adyenPayments[] = $adyenPayment;
+        }
+        $adyenPaymentService = $this->getSimpleMock(AdyenPaymentService::class);
+        $adyenPaymentService->method('getAdyenPayments')->willReturn($adyenPayments);
+
+        $configurationService = $this->getSimpleMock(ConfigurationService::class);
+        $configurationService->method('getMerchantAccount')->willReturn('TestMerchant');
+        $configurationService->method('getRefundStrategyForGiftcards')->willReturn($refundStrategy);
+
+        $entityRepository = $this->getSimpleMock(EntityRepository::class);
+        $entityRepository->method('create')->willReturnCallback(
+            function (array $data) use ($refunds) {
+                $refunds->add(
+                    $this->createStoredRefund($data[0]['pspReference'], $data[0]['amount'], $data[0]['status'])
+                );
+
+                return $this->getSimpleMock(EntityWrittenContainerEvent::class);
+            }
+        );
+        $refundRepository = $this->getSimpleMock(AdyenRefundRepository::class);
+        $refundRepository->method('getRepository')->willReturn($entityRepository);
+        $refundRepository->method('getRefundsByOrderId')->willReturn($refunds);
+        $refundRepository->method('getRefundForOrderByPspReference')->willReturnCallback(
+            fn (string $orderTransactionId, string $pspReference) => $refunds->get($pspReference)
+        );
+
+        $orderTransactionRepository = $this->getSimpleMock(OrderTransactionRepository::class);
+        $orderTransactionRepository->method('getFirstAdyenOrderTransactionByStates')
+            ->willReturn($this->createOrderTransaction('transaction-1'));
+
+        $httpClient = $this->createMock(ClientInterface::class);
+        $httpClient->method('requestHttp')->willReturnCallback(
+            function ($service, $url, $params, $method, $requestOptions) use (&$answers) {
+                $answers[$requestOptions['idempotencyKey']] ??= 'REFUND_' . (count($answers) + 1);
+
+                return ['pspReference' => $answers[$requestOptions['idempotencyKey']], 'status' => 'received'];
+            }
+        );
+        $client = new Client(new Config(['environment' => Environment::TEST]));
+        $client->setHttpClient($httpClient);
+        $clientService = $this->getSimpleMock(ClientService::class);
+        $clientService->method('getClient')->willReturn($client);
+        $clientService->method('getApplicationInfo')->willReturn(new ApplicationInfo());
+
+        return $this->createMockedRefundService([
+            ConfigurationService::class => $configurationService,
+            ClientService::class => $clientService,
+            AdyenRefundRepository::class => $refundRepository,
+            Currency::class => new Currency(),
+            OrderTransactionRepository::class => $orderTransactionRepository,
+            AdyenPaymentService::class => $adyenPaymentService,
+            Idempotency::class => new Idempotency(),
+        ]);
     }
 
     /**
